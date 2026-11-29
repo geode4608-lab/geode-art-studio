@@ -31,32 +31,23 @@ static ArtStudioSettings g_settings;
 class ArtStudioPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_status = nullptr;
-    CCLabelBMFont* m_channelLabel = nullptr;
-    CCLabelBMFont* m_modeLabel = nullptr;
-
     CCLayerColor* m_color1Preview = nullptr;
     CCLayerColor* m_color2Preview = nullptr;
 
-    std::mt19937 m_random{ std::random_device{}() };
-
-    void addLabel(const char* text, float x, float y, float scale = 0.38f) {
-        auto label = CCLabelBMFont::create(text, "bigFont.fnt");
-        label->setScale(scale);
-        label->setPosition({x, y});
-        m_mainLayer->addChild(label);
-    }
+    std::mt19937 m_random{std::random_device{}()};
 
     void addButton(
         const char* text,
         float x,
         float y,
-        std::function<void()> callback
+        std::function<void()> callback,
+        float scale = 0.36f
     ) {
         auto menu = CCMenu::create();
         menu->setPosition({x, y});
 
         auto sprite = ButtonSprite::create(
-            text, 28, 0, 0.48f, false,
+            text, 24, 0, scale, false,
             "bigFont.fnt", "GJ_button_01.png", 0.f
         );
 
@@ -80,7 +71,7 @@ protected:
         std::function<std::string(float)> formatter
     ) {
         auto label = CCLabelBMFont::create("", "bigFont.fnt");
-        label->setScale(0.38f);
+        label->setScale(0.34f);
         label->setAnchorPoint({0.f, 0.5f});
         label->setPosition({25.f, y});
         m_mainLayer->addChild(label);
@@ -91,15 +82,15 @@ protected:
             );
         };
 
-        addButton("-", 315.f, y, [value, step, update]() {
+        addButton("-", 255.f, y, [value, step, update]() {
             *value = std::max(0.f, *value - step);
             update();
-        });
+        }, 0.30f);
 
-        addButton("+", 375.f, y, [value, maximum, step, update]() {
+        addButton("+", 315.f, y, [value, maximum, step, update]() {
             *value = std::min(maximum, *value + step);
             update();
-        });
+        }, 0.30f);
 
         update();
     }
@@ -175,24 +166,6 @@ protected:
         popup->show();
     }
 
-    void updateToggleLabels() {
-        if (m_channelLabel) {
-            m_channelLabel->setString(
-                g_settings.useDetail
-                    ? "TARGET: DETAIL"
-                    : "TARGET: BASE"
-            );
-        }
-
-        if (m_modeLabel) {
-            m_modeLabel->setString(
-                g_settings.positionMode
-                    ? "MODE: LEVEL POSITION"
-                    : "MODE: SELECTION ORDER"
-            );
-        }
-    }
-
     ccColor3B interpolateColor(
         ccColor4B const& first,
         ccColor4B const& second,
@@ -201,15 +174,9 @@ protected:
         t = std::clamp(t, 0.f, 1.f);
 
         return {
-            static_cast<GLubyte>(
-                first.r + (second.r - first.r) * t
-            ),
-            static_cast<GLubyte>(
-                first.g + (second.g - first.g) * t
-            ),
-            static_cast<GLubyte>(
-                first.b + (second.b - first.b) * t
-            )
+            static_cast<GLubyte>(first.r + (second.r - first.r) * t),
+            static_cast<GLubyte>(first.g + (second.g - first.g) * t),
+            static_cast<GLubyte>(first.b + (second.b - first.b) * t)
         };
     }
 
@@ -242,9 +209,7 @@ protected:
             }
         }
 
-        if (h < 0.f) {
-            h += 360.f;
-        }
+        if (h < 0.f) h += 360.f;
 
         s = std::clamp(s * saturationFactor, 0.f, 1.f);
         v = std::clamp(v * brightnessFactor, 0.f, 1.f);
@@ -255,9 +220,7 @@ protected:
         ));
         float m = v - c;
 
-        float rr = 0.f;
-        float gg = 0.f;
-        float bb = 0.f;
+        float rr = 0.f, gg = 0.f, bb = 0.f;
 
         if (h < 60.f) {
             rr = c; gg = x;
@@ -301,8 +264,7 @@ protected:
         data->m_usesHSV = false;
 
         data->m_opacity = std::clamp(
-            data->m_opacity * opacity,
-            0.f, 1.f
+            data->m_opacity * opacity, 0.f, 1.f
         );
 
         object->updateMainColor(color);
@@ -330,8 +292,7 @@ protected:
         data->m_usesHSV = false;
 
         data->m_opacity = std::clamp(
-            data->m_opacity * opacity,
-            0.f, 1.f
+            data->m_opacity * opacity, 0.f, 1.f
         );
 
         object->updateSecondaryColor(color);
@@ -364,8 +325,7 @@ protected:
         }
 
         std::uniform_real_distribution<float> rotationDist(
-            -g_settings.rotation,
-            g_settings.rotation
+            -g_settings.rotation, g_settings.rotation
         );
 
         std::uniform_real_distribution<float> scaleDist(
@@ -394,9 +354,7 @@ protected:
         for (int i = 0; i < total; i++) {
             auto object = objects[i];
 
-            if (!object) {
-                continue;
-            }
+            if (!object) continue;
 
             object->addRotation(rotationDist(m_random), 0.f);
 
@@ -449,16 +407,17 @@ protected:
     }
 
     bool init() {
-        if (!Popup::init(420.f, 420.f)) {
+        if (!Popup::init(360.f, 380.f)) {
             return false;
         }
 
         setTitle("GEODE ART STUDIO");
 
+        // Основные параметры
         addRangeRow(
             "ROTATION",
             &g_settings.rotation,
-            180.f, 5.f, 365.f,
+            180.f, 5.f, 320.f,
             [](float v) {
                 return fmt::format("-{:.0f} / +{:.0f}", v, v);
             }
@@ -467,19 +426,16 @@ protected:
         addRangeRow(
             "SCALE",
             &g_settings.scale,
-            90.f, 5.f, 335.f,
+            90.f, 5.f, 290.f,
             [](float v) {
-                return fmt::format(
-                    "{:.0f}% / {:.0f}%",
-                    100.f - v, 100.f + v
-                );
+                return fmt::format("{:.0f}% / {:.0f}%", 100.f-v, 100.f+v);
             }
         );
 
         addRangeRow(
             "SATURATION",
             &g_settings.saturation,
-            100.f, 5.f, 305.f,
+            100.f, 5.f, 260.f,
             [](float v) {
                 return fmt::format("-{:.0f}% / +{:.0f}%", v, v);
             }
@@ -488,7 +444,7 @@ protected:
         addRangeRow(
             "BRIGHTNESS",
             &g_settings.brightness,
-            100.f, 5.f, 275.f,
+            100.f, 5.f, 230.f,
             [](float v) {
                 return fmt::format("-{:.0f}% / +{:.0f}%", v, v);
             }
@@ -497,68 +453,66 @@ protected:
         addRangeRow(
             "OPACITY",
             &g_settings.opacity,
-            100.f, 5.f, 245.f,
+            100.f, 5.f, 200.f,
             [](float v) {
                 return fmt::format("-{:.0f}% / +{:.0f}%", v, v);
             }
         );
 
-        addLabel("COLOR 1", 65.f, 195.f);
-        addButton("PICK", 145.f, 195.f, [this]() {
+        // Выбор цветов
+        addLabel("COLOR 1", 65.f, 155.f);
+        addButton("PICK", 145.f, 155.f, [this]() {
             openColorPicker(false);
         });
 
         m_color1Preview = CCLayerColor::create(
             g_settings.color1, 34.f, 22.f
         );
-        m_color1Preview->setPosition({185.f, 184.f});
+        m_color1Preview->setPosition({190.f, 144.f});
         m_mainLayer->addChild(m_color1Preview);
 
-        addLabel("COLOR 2", 65.f, 160.f);
-        addButton("PICK", 145.f, 160.f, [this]() {
+        addLabel("COLOR 2", 65.f, 125.f);
+        addButton("PICK", 145.f, 125.f, [this]() {
             openColorPicker(true);
         });
 
         m_color2Preview = CCLayerColor::create(
             g_settings.color2, 34.f, 22.f
         );
-        m_color2Preview->setPosition({185.f, 149.f});
+        m_color2Preview->setPosition({190.f, 114.f});
         m_mainLayer->addChild(m_color2Preview);
 
-        m_channelLabel = CCLabelBMFont::create(
-            "", "bigFont.fnt"
+        // Переключатели
+        addButton(
+            g_settings.useDetail ? "TARGET: DETAIL" : "TARGET: BASE",
+            180.f, 78.f,
+            [this]() {
+                g_settings.useDetail = !g_settings.useDetail;
+                // Обновляем надпись кнопки через пересоздание popup не нужно:
+                // меняем текст текущей кнопки ниже.
+            },
+            0.38f
         );
-        m_channelLabel->setScale(0.42f);
-        m_channelLabel->setPosition({210.f, 115.f});
-        m_mainLayer->addChild(m_channelLabel);
 
-        addButton("SWITCH BASE / DETAIL", 210.f, 95.f, [this]() {
-            g_settings.useDetail = !g_settings.useDetail;
-            updateToggleLabels();
-        });
-
-        m_modeLabel = CCLabelBMFont::create(
-            "", "bigFont.fnt"
+        addButton(
+            g_settings.positionMode ? "MODE: POSITION" : "MODE: ORDER",
+            180.f, 48.f,
+            [this]() {
+                g_settings.positionMode = !g_settings.positionMode;
+            },
+            0.38f
         );
-        m_modeLabel->setScale(0.42f);
-        m_modeLabel->setPosition({210.f, 65.f});
-        m_mainLayer->addChild(m_modeLabel);
-
-        addButton("SWITCH ORDER / POSITION", 210.f, 45.f, [this]() {
-            g_settings.positionMode = !g_settings.positionMode;
-            updateToggleLabels();
-        });
 
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
-        m_status->setScale(0.38f);
-        m_status->setPosition({210.f, 23.f});
+        m_status->setScale(0.34f);
+        m_status->setPosition({180.f, 22.f});
         m_mainLayer->addChild(m_status);
 
         auto menu = CCMenu::create();
-        menu->setPosition({210.f, -5.f});
+        menu->setPosition({180.f, 0.f});
 
         auto sprite = ButtonSprite::create(
-            "APPLY", 90, 0, 0.7f, false,
+            "APPLY", 80, 0, 0.58f, false,
             "bigFont.fnt", "GJ_button_01.png", 0.f
         );
 
@@ -573,9 +527,15 @@ protected:
         m_mainLayer->addChild(menu);
 
         updatePreviews();
-        updateToggleLabels();
 
         return true;
+    }
+
+    void addLabel(const char* text, float x, float y) {
+        auto label = CCLabelBMFont::create(text, "bigFont.fnt");
+        label->setScale(0.36f);
+        label->setPosition({x, y});
+        m_mainLayer->addChild(label);
     }
 
 public:
