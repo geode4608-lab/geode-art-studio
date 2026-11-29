@@ -37,7 +37,7 @@ protected:
         menu->setPosition({ x, y });
 
         auto sprite = ButtonSprite::create(
-            text, 35, 0, 0.6f, false,
+            text, 28, 0, 0.48f, false,
             "bigFont.fnt", "GJ_button_01.png", 0.f
         );
 
@@ -72,12 +72,12 @@ protected:
             );
         };
 
-        addButton("-", 265.f, y, [value, step, update]() {
+        addButton("-", 255.f, y, [value, step, update]() {
             *value = std::max(0.f, *value - step);
             update();
         });
 
-        addButton("+", 315.f, y, [value, maximum, step, update]() {
+        addButton("+", 325.f, y, [value, maximum, step, update]() {
             *value = std::min(maximum, *value + step);
             update();
         });
@@ -185,7 +185,13 @@ protected:
             (100.f + g_settings.opacity) / 100.f
         );
 
+        int applied = 0;
+
         for (auto object : objects) {
+            if (!object) {
+                continue;
+            }
+
             object->addRotation(rotationDist(m_random), 0.f);
 
             float scaleFactor = scaleDist(m_random);
@@ -213,18 +219,57 @@ protected:
                 hue, saturation, brightness, opacity
             );
 
+            // Обновляем флаги HSV.
             object->updateHSVState();
-            object->updateMainColor();
-            object->updateSecondaryColor();
+
+            // ВАЖНО:
+            // Не вызываем updateMainColor() без аргументов.
+            // Этот метод обращается к colorForMode(), что совпало
+            // с местом предыдущего падения игры.
+
+            if (object->m_baseColor) {
+                object->updateMainColor(
+                    object->m_baseColor->m_customColor
+                );
+
+                auto alpha = static_cast<GLubyte>(
+                    std::clamp(
+                        object->m_baseColor->m_opacity,
+                        0.f, 1.f
+                    ) * 255.f
+                );
+
+                object->setOpacity(alpha);
+            }
+
+            // Не вызываем updateSecondaryColor() без аргументов.
+            if (object->m_detailColor) {
+                object->updateSecondaryColor(
+                    object->m_detailColor->m_customColor
+                );
+
+                if (object->m_colorSprite) {
+                    auto alpha = static_cast<GLubyte>(
+                        std::clamp(
+                            object->m_detailColor->m_opacity,
+                            0.f, 1.f
+                        ) * 255.f
+                    );
+
+                    object->m_colorSprite->setOpacity(alpha);
+                }
+            }
+
+            applied++;
         }
 
         m_status->setString(
-            fmt::format("APPLIED: {}", objects.size()).c_str()
+            fmt::format("APPLIED: {}", applied).c_str()
         );
 
         log::info(
             "Geode Art Studio: settings applied to {} objects",
-            objects.size()
+            applied
         );
     }
 
@@ -249,8 +294,10 @@ protected:
             &g_settings.scale,
             90.f, 5.f, 190.f,
             [](float v) {
-                return fmt::format("{:.0f}% / {:.0f}%",
-                    100.f - v, 100.f + v);
+                return fmt::format(
+                    "{:.0f}% / {:.0f}%",
+                    100.f - v, 100.f + v
+                );
             }
         );
 
