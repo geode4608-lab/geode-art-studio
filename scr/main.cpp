@@ -15,8 +15,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             alpha::editor_tabs::Build
         );
 
-        if (!viewMode) {
-            log::warn("Geode Art Studio: View mode not found");
+        if (!buildMode) {
+            log::warn("Geode Art Studio: Build mode not found");
             return true;
         }
 
