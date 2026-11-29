@@ -204,12 +204,12 @@ protected:
             float opacity = opacityDist(m_random);
 
             applyToColor(
-                object->getBaseColor(),
+                object->m_baseColor,
                 hue, saturation, brightness, opacity
             );
 
             applyToColor(
-                object->getDetailColor(),
+                object->m_detailColor,
                 hue, saturation, brightness, opacity
             );
 
