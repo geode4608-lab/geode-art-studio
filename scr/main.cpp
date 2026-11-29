@@ -11,7 +11,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             return false;
         }
 
-        auto viewMode = alpha::editor_tabs::getMode(
+        auto buildMode = alpha::editor_tabs::getMode(
             alpha::editor_tabs::Build
         );
 
