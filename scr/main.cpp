@@ -12,11 +12,11 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         }
 
         auto viewMode = alpha::editor_tabs::getMode(
-            alpha::editor_tabs::View
+            alpha::editor_tabs::Build
         );
 
-        if (!viewMode) {
-            log::warn("Geode Art Studio: View mode not found");
+        if (!buildMode) {
+            log::warn("Geode Art Studio: Build mode not found");
             return true;
         }
 
@@ -38,7 +38,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             "bigFont.fnt"
         );
 
-        viewMode->createTab(
+        buildMode->createTab(
             "geode-art-studio-tab",
             tabNode,
             icon,
