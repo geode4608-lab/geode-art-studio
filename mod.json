@@ -1,6 +1,6 @@
 
 {
-  "geode": "6.0.0",
+  "geode": "6.1.0",
   "gd": {
     "win": "2.2091",
     "android": "2.2091",
@@ -13,6 +13,6 @@
   "developer": "geode4608-lab",
   "description": "Drawing tools inside the Geometry Dash editor",
   "dependencies": {
-    "alphalaneous.editortab_api": ">=3.0.0"
+    "alphalaneous.editortab_api": "=v3.0.0-beta.7"
   }
 }
