@@ -1,0 +1,18 @@
+
+{
+  "geode": "6.0.0",
+  "gd": {
+    "win": "2.2091",
+    "android": "2.2091",
+    "mac": "2.2091",
+    "ios": "2.2091"
+  },
+  "id": "geode4608-lab.geode-art-studio",
+  "name": "Geode Art Studio",
+  "version": "v1.0.0",
+  "developer": "geode4608-lab",
+  "description": "Drawing tools inside the Geometry Dash editor",
+  "dependencies": {
+    "alphalaneous.editortab_api": ">=3.0.0"
+  }
+}
