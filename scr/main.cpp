@@ -63,7 +63,7 @@ protected:
         auto label = CCLabelBMFont::create("", "bigFont.fnt");
         label->setScale(0.38f);
         label->setAnchorPoint({ 0.f, 0.5f });
-        label->setPosition({ -145.f, y });
+        label->setPosition({ 25.f, y });
         m_mainLayer->addChild(label);
 
         auto update = [label, value, name, formatter]() {
@@ -72,12 +72,12 @@ protected:
             );
         };
 
-        addButton("-", 85.f, y, [value, step, update]() {
+        addButton("-", 265.f, y, [value, step, update]() {
             *value = std::max(0.f, *value - step);
             update();
         });
 
-        addButton("+", 125.f, y, [value, maximum, step, update]() {
+        addButton("+", 315.f, y, [value, maximum, step, update]() {
             *value = std::min(maximum, *value + step);
             update();
         });
@@ -238,7 +238,7 @@ protected:
         addRangeRow(
             "ROTATION",
             &g_settings.rotation,
-            180.f, 5.f, 78.f,
+            180.f, 5.f, 220.f,
             [](float v) {
                 return fmt::format("-{:.0f} / +{:.0f}", v, v);
             }
@@ -247,7 +247,7 @@ protected:
         addRangeRow(
             "SCALE",
             &g_settings.scale,
-            90.f, 5.f, 50.f,
+            90.f, 5.f, 190.f,
             [](float v) {
                 return fmt::format("{:.0f}% / {:.0f}%",
                     100.f - v, 100.f + v);
@@ -257,7 +257,7 @@ protected:
         addRangeRow(
             "HUE",
             &g_settings.hue,
-            180.f, 5.f, 22.f,
+            180.f, 5.f, 160.f,
             [](float v) {
                 return fmt::format("-{:.0f}° / +{:.0f}°", v, v);
             }
@@ -266,7 +266,7 @@ protected:
         addRangeRow(
             "SATURATION",
             &g_settings.saturation,
-            100.f, 5.f, -6.f,
+            100.f, 5.f, 130.f,
             [](float v) {
                 return fmt::format("-{:.0f}% / +{:.0f}%", v, v);
             }
@@ -275,7 +275,7 @@ protected:
         addRangeRow(
             "BRIGHTNESS",
             &g_settings.brightness,
-            100.f, 5.f, -34.f,
+            100.f, 5.f, 100.f,
             [](float v) {
                 return fmt::format("-{:.0f}% / +{:.0f}%", v, v);
             }
@@ -284,7 +284,7 @@ protected:
         addRangeRow(
             "OPACITY",
             &g_settings.opacity,
-            100.f, 5.f, -62.f,
+            100.f, 5.f, 70.f,
             [](float v) {
                 return fmt::format("-{:.0f}% / +{:.0f}%", v, v);
             }
@@ -292,11 +292,11 @@ protected:
 
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
         m_status->setScale(0.38f);
-        m_status->setPosition({ 0.f, -105.f });
+        m_status->setPosition({ 180.f, 42.f });
         m_mainLayer->addChild(m_status);
 
         auto menu = CCMenu::create();
-        menu->setPosition({ 0.f, -80.f });
+        menu->setPosition({ 180.f, 15.f });
 
         auto sprite = ButtonSprite::create(
             "APPLY", 90, 0, 0.7f, false,
@@ -385,5 +385,3 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         return true;
     }
 };
-
-
