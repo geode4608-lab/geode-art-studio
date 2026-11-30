@@ -105,13 +105,15 @@ protected:
         float* value,
         float maximum,
         float step,
+        float xLabel,
+        float xSlider,
         float y,
         std::function<std::string(float)> formatter
     ) {
         auto label = CCLabelBMFont::create("", "bigFont.fnt");
-        label->setScale(0.27f);
+        label->setScale(0.19f);
         label->setAnchorPoint({0.f, 0.5f});
-        label->setPosition({17.f, y});
+        label->setPosition({xLabel, y});
         m_mainLayer->addChild(label);
 
         auto update = [label, value, name, formatter]() {
@@ -132,8 +134,8 @@ protected:
         slider->setMin(0.f);
         slider->setMax(maximum);
         slider->setSnapStep(step);
-        slider->setContentSize({132.f, 12.f});
-        slider->setPosition({205.f, y});
+        slider->setContentSize({88.f, 10.f});
+        slider->setPosition({xSlider, y});
         slider->setTouchPriority(kCCMenuHandlerPriority - 1);
         m_mainLayer->addChild(slider);
 
@@ -294,10 +296,12 @@ protected:
         while (hueOffset < 0.f) hueOffset += 360.f;
         while (hueOffset >= 360.f) hueOffset -= 360.f;
 
-        data->m_hsv.h = std::fmod(
-            data->m_hsv.h + hueOffset + 360.f,
-            360.f
-        );
+        // Исправление градиента: записываем новое смещение,
+        // а не накапливаем его поверх предыдущего.
+        data->m_hsv.h = hueOffset;
+
+        // Включаем применение HSV-данных игрой.
+        data->m_usesHSV = true;
 
         if (sourceHSV.s > 0.001f) {
             float factor = targetHSV.s / sourceHSV.s;
@@ -387,7 +391,6 @@ protected:
             return;
         }
 
-        // Remove duplicate pointers so each selected object receives one gradient step.
         {
             std::vector<GameObject*> uniqueObjects;
             uniqueObjects.reserve(objects.size());
@@ -515,152 +518,130 @@ protected:
     }
 
     bool init() {
-        if (!Popup::init(340.f, 360.f)) return false;
+        if (!Popup::init(460.f, 300.f)) return false;
         setTitle("GEODE ART STUDIO");
 
         addRangeSlider(
-            "ROTATION",
-            &g_settings.rotation,
-            180.f, 5.f, 315.f,
+            "ROTATION", &g_settings.rotation, 180.f, 5.f,
+            14.f, 140.f, 252.f,
+            [](float v) { return fmt::format("-{:.0f}/+{:.0f}", v, v); }
+        );
+
+        addRangeSlider(
+            "SCALE", &g_settings.scale, 90.f, 5.f,
+            14.f, 140.f, 226.f,
             [](float v) {
-                return fmt::format("-{:.0f}/+{:.0f}", v, v);
+                return fmt::format("{:.0f}/{:.0f}%", 100.f - v, 100.f + v);
             }
         );
 
         addRangeSlider(
-            "SCALE",
-            &g_settings.scale,
-            90.f, 5.f, 290.f,
-            [](float v) {
-                return fmt::format(
-                    "{:.0f}%/{:.0f}%",
-                    100.f - v,
-                    100.f + v
-                );
-            }
+            "HUE", &g_settings.hue, 180.f, 5.f,
+            14.f, 140.f, 200.f,
+            [](float v) { return fmt::format("-{:.0f}/+{:.0f}", v, v); }
         );
 
         addRangeSlider(
-            "HUE",
-            &g_settings.hue,
-            180.f, 5.f, 265.f,
-            [](float v) {
-                return fmt::format("-{:.0f}/+{:.0f}°", v, v);
-            }
+            "SATURATION", &g_settings.saturation, 100.f, 5.f,
+            244.f, 370.f, 252.f,
+            [](float v) { return fmt::format("-{:.0f}/+{:.0f}%", v, v); }
         );
 
         addRangeSlider(
-            "SATURATION",
-            &g_settings.saturation,
-            100.f, 5.f, 240.f,
-            [](float v) {
-                return fmt::format("-{:.0f}/+{:.0f}%", v, v);
-            }
+            "BRIGHTNESS", &g_settings.brightness, 100.f, 5.f,
+            244.f, 370.f, 226.f,
+            [](float v) { return fmt::format("-{:.0f}/+{:.0f}%", v, v); }
         );
 
         addRangeSlider(
-            "BRIGHTNESS",
-            &g_settings.brightness,
-            100.f, 5.f, 215.f,
-            [](float v) {
-                return fmt::format("-{:.0f}/+{:.0f}%", v, v);
-            }
+            "OPACITY", &g_settings.opacity, 100.f, 5.f,
+            244.f, 370.f, 200.f,
+            [](float v) { return fmt::format("-{:.0f}/+{:.0f}%", v, v); }
         );
 
-        addRangeSlider(
-            "OPACITY",
-            &g_settings.opacity,
-            100.f, 5.f, 190.f,
-            [](float v) {
-                return fmt::format("-{:.0f}/+{:.0f}%", v, v);
-            }
-        );
-
-        addLabel("COLOR 1", 53.f, 158.f);
-
-        addButton("PICK", 145.f, 158.f, [this]() {
+        addLabel("COLOR 1", 52.f, 164.f);
+        addButton("PICK", 120.f, 164.f, [this]() {
             openColorPicker(false);
-        }, 0.28f);
+        }, 0.21f);
 
         m_color1Preview = CCLayerColor::create(
-            g_settings.color1, 25.f, 16.f
+            g_settings.color1, 22.f, 14.f
         );
-        m_color1Preview->setPosition({190.f, 150.f});
+        m_color1Preview->setPosition({143.f, 157.f});
         m_mainLayer->addChild(m_color1Preview);
 
-        addLabel("COLOR 2", 53.f, 134.f);
-
-        addButton("PICK", 145.f, 134.f, [this]() {
+        addLabel("COLOR 2", 252.f, 164.f);
+        addButton("PICK", 320.f, 164.f, [this]() {
             openColorPicker(true);
-        }, 0.28f);
+        }, 0.21f);
 
         m_color2Preview = CCLayerColor::create(
-            g_settings.color2, 25.f, 16.f
+            g_settings.color2, 22.f, 14.f
         );
-        m_color2Preview->setPosition({190.f, 126.f});
+        m_color2Preview->setPosition({343.f, 157.f});
         m_mainLayer->addChild(m_color2Preview);
 
-        addLabel("TARGET", 75.f, 108.f);
+        addLabel("TARGET", 60.f, 124.f);
 
         auto targetState = CCLabelBMFont::create(
             g_settings.useDetail ? "DETAIL" : "BASE",
             "bigFont.fnt"
         );
-        targetState->setScale(0.34f);
-        targetState->setPosition({125.f, 108.f});
+        targetState->setScale(0.27f);
+        targetState->setPosition({125.f, 124.f});
         m_mainLayer->addChild(targetState);
 
-        addButton("SWITCH", 185.f, 108.f, [targetState]() {
+        addButton("SWITCH", 185.f, 124.f, [targetState]() {
             g_settings.useDetail = !g_settings.useDetail;
             targetState->setString(
                 g_settings.useDetail ? "DETAIL" : "BASE"
             );
-        }, 0.27f);
+        }, 0.20f);
 
-        addLabel("DISTRIBUTION", 65.f, 82.f);
+        addLabel("DISTRIBUTION", 245.f, 124.f);
 
         auto modeState = CCLabelBMFont::create(
             g_settings.positionMode ? "POSITION" : "ORDER",
             "bigFont.fnt"
         );
-        modeState->setScale(0.34f);
-        modeState->setPosition({135.f, 82.f});
+        modeState->setScale(0.25f);
+        modeState->setPosition({345.f, 124.f});
         m_mainLayer->addChild(modeState);
 
-        addButton("SWITCH", 215.f, 82.f, [modeState]() {
+        addButton("SWITCH", 410.f, 124.f, [modeState]() {
             g_settings.positionMode = !g_settings.positionMode;
             modeState->setString(
                 g_settings.positionMode ? "POSITION" : "ORDER"
             );
-        }, 0.27f);
+        }, 0.20f);
 
-        addLabel("GRADIENT", 65.f, 56.f);
+        addLabel("GRADIENT", 100.f, 88.f);
 
         auto gradientCheck = CCLabelBMFont::create(
             g_settings.useGradient ? "[x]" : "[ ]",
             "bigFont.fnt"
         );
-        gradientCheck->setScale(0.38f);
-        gradientCheck->setPosition({145.f, 56.f});
+        gradientCheck->setScale(0.30f);
+        gradientCheck->setPosition({165.f, 88.f});
         m_mainLayer->addChild(gradientCheck);
 
-        addButton("TOGGLE", 215.f, 56.f, [gradientCheck]() {
+        addButton("TOGGLE", 230.f, 88.f, [gradientCheck]() {
             g_settings.useGradient = !g_settings.useGradient;
             gradientCheck->setString(
                 g_settings.useGradient ? "[x]" : "[ ]"
             );
-        }, 0.25f);
+        }, 0.19f);
 
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
-        m_status->setScale(0.30f);
-        m_status->setPosition({105.f, 12.f});
+        m_status->setScale(0.25f);
+        m_status->setPosition({155.f, 35.f});
         m_mainLayer->addChild(m_status);
 
         auto menu = CCMenu::create();
-        menu->setPosition({245.f, 12.f});
+        menu->setPosition({375.f, 35.f});
 
         auto sprite = ButtonSprite::create(
-            "APPLY", 65, 0, 0.42f, false,
+            "APPLY", 58, 0, 0.32f, false,
             "bigFont.fnt", "GJ_button_01.png", 0.f
         );
 
