@@ -12,6 +12,7 @@
 #include <functional>
 #include <cmath>
 #include <string>
+#include <sstream>
 
 using namespace geode::prelude;
 
@@ -109,6 +110,22 @@ static ArtStudioHSV rgbToHSV(ccColor3B color) {
 
     if (result.h < 0.f) result.h += 360.f;
 
+    return result;
+}
+
+static std::string normalizeBrushObject(std::string const& source) {
+    std::vector<std::string> parts;
+    std::stringstream stream(source);
+    std::string part;
+    while (std::getline(stream, part, ',')) parts.push_back(part);
+    for (size_t i = 0; i + 1 < parts.size(); i += 2) {
+        if (parts[i] == "2" || parts[i] == "3") parts[i + 1] = "0";
+    }
+    std::string result;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i) result += ",";
+        result += parts[i];
+    }
     return result;
 }
 
@@ -250,16 +267,9 @@ protected:
         std::vector<std::string> serializedObjects;
 
         for (auto object : objects) {
-            auto originalPosition = object->getPosition();
-            object->setPosition({0.f, 0.f});
-
+            if (!object) continue;
             auto data = object->getSaveString(editor->m_editorLayer);
-
-            object->setPosition(originalPosition);
-
-            if (!data.empty()) {
-                serializedObjects.push_back(std::move(data));
-            }
+            if (!data.empty()) serializedObjects.push_back(normalizeBrushObject(data));
         }
 
         if (serializedObjects.empty()) {
@@ -479,39 +489,9 @@ protected:
         m_status->setPosition({95.f, 28.f});
         m_mainLayer->addChild(m_status);
 
-        auto applyMenu = CCMenu::create();
-        applyMenu->setPosition({250.f, 28.f});
-
-        auto applySprite = ButtonSprite::create(
-            g_brushActive ? "STOP" : "APPLY",
-            58, 0, 0.34f, false,
-            "bigFont.fnt", "GJ_button_01.png", 0.f
+        m_status->setString(
+            g_brushActive ? "BRUSH ACTIVE" : "TAP BRUSH BUTTON TO PAINT"
         );
-
-        auto applyButton = CCMenuItemExt::createSpriteExtra(
-            applySprite,
-            [this](CCMenuItemSpriteExtra*) {
-                if (g_brushActive) {
-                    g_brushActive = false;
-                    m_status->setString("BRUSH STOPPED");
-                    this->onClose(nullptr);
-                    return;
-                }
-
-                if (!loadSelectedBrushSet()) {
-                    m_status->setString("SAVE OR SELECT A SET");
-                    return;
-                }
-
-                g_brushActive = true;
-                g_brushSequentialIndex = 0;
-                m_status->setString("BRUSH ACTIVE");
-                this->onClose(nullptr);
-            }
-        );
-
-        applyMenu->addChild(applyButton);
-        m_mainLayer->addChild(applyMenu);
 
         return true;
     }
@@ -976,9 +956,7 @@ protected:
         );
 
         int applied = 0;
-        int total = static_cast<int>(objects.size());
-
-        float minX = 0.f;
+        int total = static_cast<int>(objects.size());        float minX = 0.f;
         float maxX = 0.f;
 
         if (total > 0) {
@@ -1421,9 +1399,25 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             "alk.allium/BrushIcon.png",
             "allium-plus-object-brush",
             [](CCMenuItemSpriteExtra*) {
-                if (auto popup = ObjectBrushPopup::create()) {
-                    popup->show();
+                if (!g_brushActive) {
+                    if (!loadSelectedBrushSet()) {
+                        if (auto popup = ObjectBrushPopup::create()) popup->show();
+                        return;
+                    }
+                    g_brushSequentialIndex = 0;
+                    g_brushActive = true;
                 }
+                else {
+                    g_brushActive = false;
+                }
+            }
+        );
+
+        addToolButton(
+            "alk.allium/SettingIcon.png",
+            "allium-plus-brush-settings",
+            [](CCMenuItemSpriteExtra*) {
+                if (auto popup = ObjectBrushPopup::create()) popup->show();
             }
         );
 
