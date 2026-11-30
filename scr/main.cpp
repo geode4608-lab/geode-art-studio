@@ -214,20 +214,92 @@ protected:
     ) {
         t = std::clamp(t, 0.f, 1.f);
 
-        auto channel = [t](GLubyte a, GLubyte b) {
+        auto firstHSV = rgbToHSV({
+            first.r,
+            first.g,
+            first.b
+        });
+
+        auto secondHSV = rgbToHSV({
+            second.r,
+            second.g,
+            second.b
+        });
+
+        // У серого цвета Hue не определён — берём оттенок второго
+        // цветного конца, чтобы переход не проходил через красный.
+        if (firstHSV.s <= 0.001f && secondHSV.s > 0.001f) {
+            firstHSV.h = secondHSV.h;
+        }
+        else if (secondHSV.s <= 0.001f && firstHSV.s > 0.001f) {
+            secondHSV.h = firstHSV.h;
+        }
+
+        // Кратчайший путь по цветовому кругу.
+        float hueDelta = std::fmod(
+            secondHSV.h - firstHSV.h + 540.f,
+            360.f
+        ) - 180.f;
+
+        ArtStudioHSV result;
+        result.h = firstHSV.h + hueDelta * t;
+        while (result.h < 0.f) result.h += 360.f;
+        while (result.h >= 360.f) result.h -= 360.f;
+
+        result.s = std::clamp(
+            firstHSV.s + (secondHSV.s - firstHSV.s) * t,
+            0.f,
+            1.f
+        );
+
+        result.v = std::clamp(
+            firstHSV.v + (secondHSV.v - firstHSV.v) * t,
+            0.f,
+            1.f
+        );
+
+        // HSV -> RGB, по той же схеме, что и в adjustColor().
+        float c = result.v * result.s;
+        float x = c * (1.f - std::fabs(
+            std::fmod(result.h / 60.f, 2.f) - 1.f
+        ));
+        float m = result.v - c;
+
+        float r = 0.f;
+        float g = 0.f;
+        float b = 0.f;
+
+        if (result.h < 60.f) {
+            r = c; g = x;
+        }
+        else if (result.h < 120.f) {
+            r = x; g = c;
+        }
+        else if (result.h < 180.f) {
+            g = c; b = x;
+        }
+        else if (result.h < 240.f) {
+            g = x; b = c;
+        }
+        else if (result.h < 300.f) {
+            r = x; b = c;
+        }
+        else {
+            r = c; b = x;
+        }
+
+        auto toChannel = [m](float value) {
             return static_cast<GLubyte>(std::clamp(
-                static_cast<int>(std::lround(
-                    static_cast<float>(a) +
-                    (static_cast<float>(b) - static_cast<float>(a)) * t
-                )),
-                0, 255
+                static_cast<int>(std::lround((value + m) * 255.f)),
+                0,
+                255
             ));
         };
 
         return {
-            channel(first.r, second.r),
-            channel(first.g, second.g),
-            channel(first.b, second.b)
+            toChannel(r),
+            toChannel(g),
+            toChannel(b)
         };
     }
 
