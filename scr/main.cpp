@@ -1386,7 +1386,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         }
     }
 
-    // Фантом остаётся на исходной позиции, объект опускается на две клетки.
     void stampBrushCell(cocos2d::CCPoint snappedPosition) {
         if (!g_brushActive || g_brushSetData.empty()) return;
         if (!m_editorLayer || !m_editorLayer->m_objectLayer) return;
@@ -1405,14 +1404,14 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             g_brushSequentialIndex++;
         }
 
-        // Фантом рисуется без смещения.
+        // Фантом остаётся на исходной позиции.
         drawBrushPreview(snappedPosition, selected);
 
-        // Смещаем вниз только координаты устанавливаемого объекта.
+        // Сам устанавливаемый объект смещается на три блока вниз.
         auto objectPosition = snappedPosition;
 
         float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
-        objectPosition.y -= gridSize * 2.f;
+        objectPosition.y -= gridSize * 3.f;
 
         auto objectData = setBrushObjectPosition(
             g_brushSetData[selected],
