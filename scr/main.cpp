@@ -250,42 +250,33 @@ protected:
         };
     }
 
-    // Переводим желаемый RGB в HSV-настройки объекта.
-    // HSV хранится относительно исходного цвета канала.
+    // Не используем colorForMode() и updateObjectEditorColor().
+    // Они были добавлены в последней версии и являются подозрительным
+    // местом появления вылета.
     void setObjectHSV(
-        GameObject* object,
         GJSpriteColor* data,
         ccColor3B targetColor
     ) {
-        if (!object || !data) return;
+        if (!data) return;
 
-        const bool isMain = !g_settings.useDetail;
-
-        // Получаем исходный цвет выбранного канала,
-        // а не цвет уже окрашенного спрайта.
-        auto sourceColor = object->colorForMode(
-            data->getColorMode(),
-            isMain
-        );
-
-        auto sourceHSV = rgbToHSV(sourceColor);
+        auto sourceHSV = rgbToHSV(data->m_customColor);
         auto targetHSV = rgbToHSV(targetColor);
 
-        // Hue в Geometry Dash задаётся смещением.
         float hueOffset = targetHSV.h - sourceHSV.h;
 
         while (hueOffset < 0.f) hueOffset += 360.f;
         while (hueOffset >= 360.f) hueOffset -= 360.f;
 
-        data->m_hsv.h = hueOffset;
+        data->m_hsv.h = std::fmod(
+            data->m_hsv.h + hueOffset + 360.f,
+            360.f
+        );
 
-        // Saturation: используем множитель, если он позволяет
-        // получить нужный результат. Иначе включаем абсолютное значение.
         if (sourceHSV.s > 0.001f) {
             float factor = targetHSV.s / sourceHSV.s;
 
             if (factor <= 2.f) {
-                data->m_hsv.s = factor;
+                data->m_hsv.s = std::clamp(factor, 0.f, 2.f);
                 data->m_hsv.absoluteSaturation = false;
             }
             else {
@@ -298,12 +289,11 @@ protected:
             data->m_hsv.absoluteSaturation = true;
         }
 
-        // Brightness работает по тому же принципу.
         if (sourceHSV.v > 0.001f) {
             float factor = targetHSV.v / sourceHSV.v;
 
             if (factor <= 2.f) {
-                data->m_hsv.v = factor;
+                data->m_hsv.v = std::clamp(factor, 0.f, 2.f);
                 data->m_hsv.absoluteBrightness = false;
             }
             else {
@@ -330,9 +320,7 @@ protected:
 
         if (!data) return;
 
-        // Не сбрасываем HSV и не подменяем цвет спрайта.
-        // Сохраняем преобразование в настоящих данных объекта.
-        setObjectHSV(object, data, color);
+        setObjectHSV(data, color);
 
         data->m_opacity = std::clamp(
             data->m_opacity * opacity,
@@ -340,15 +328,17 @@ protected:
             1.f
         );
 
-        // Обновляем HSV-флаги самого GameObject.
+        // Синхронизация HSV и сохранение активных цветов.
         object->updateHSVState();
-
-        // Сохраняем активные цветовые режимы и HSV.
         object->saveActiveColors();
 
-        // Штатное обновление цвета объекта в редакторе.
-        // Эта функция пересчитывает Base и Detail через editorColorForMode.
-        object->updateObjectEditorColor();
+        // Используем явный цвет, как в прежних версиях проекта.
+        if (g_settings.useDetail) {
+            object->updateSecondaryColor(color);
+        }
+        else {
+            object->updateMainColor(color);
+        }
 
         auto alpha = static_cast<GLubyte>(
             data->m_opacity * 255.f
