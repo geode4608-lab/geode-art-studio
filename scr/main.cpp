@@ -1,5 +1,3 @@
-
-
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
@@ -35,7 +33,6 @@ struct ArtStudioSettings {
 
 static ArtStudioSettings g_settings;
 
-// Object Brush runtime state.
 static std::vector<std::string> g_brushSetNames;
 static std::vector<std::string> g_brushSetData;
 static int g_brushSelectedSet = -1;
@@ -252,8 +249,6 @@ protected:
 
         std::vector<std::string> serializedObjects;
 
-        // A brush set is a palette: normalize each object to its own origin
-        // so it is centered on the grid cell when stamped.
         for (auto object : objects) {
             auto originalPosition = object->getPosition();
             object->setPosition({0.f, 0.f});
@@ -1217,10 +1212,12 @@ public:
 };
 
 class $modify(ArtStudioEditorUI, EditorUI) {
-    int m_brushTouchID = -1;
-    int m_brushLastCellX = 0;
-    int m_brushLastCellY = 0;
-    bool m_brushHasLastCell = false;
+    struct Fields {
+        int m_brushTouchID = -1;
+        int m_brushLastCellX = 0;
+        int m_brushLastCellY = 0;
+        bool m_brushHasLastCell = false;
+    };
 
     void stampBrushCell(cocos2d::CCPoint snappedPosition) {
         if (!g_brushActive || g_brushSetData.empty()) return;
@@ -1239,16 +1236,14 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             g_brushSequentialIndex++;
         }
 
-        // pasteObjects uses the same world-space touch point as the editor.
         auto editor = static_cast<EditorUI*>(this);
 
         editor->m_lastTouchPoint =
             m_editorLayer->m_objectLayer->convertToWorldSpace(snappedPosition);
 
-        // Native editor paste creates real level objects and registers undo.
         auto objectData = g_brushSetData[selected] + ";";
 
-        editor->pasteObjects(gd::string(objectData), false, false);
+        editor->pasteObjects(objectData, false, false);
 
         if (m_editorLayer) {
             m_editorLayer->m_buildStats.noteAction();
@@ -1277,18 +1272,17 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             std::lround((snapped.y - gridSize * 0.5f) / gridSize)
         );
 
-        if (!m_brushHasLastCell) {
+        if (!m_fields->m_brushHasLastCell) {
             stampBrushCell(snapped);
 
-            m_brushLastCellX = cellX;
-            m_brushLastCellY = cellY;
-            m_brushHasLastCell = true;
+            m_fields->m_brushLastCellX = cellX;
+            m_fields->m_brushLastCellY = cellY;
+            m_fields->m_brushHasLastCell = true;
             return;
         }
 
-        // Fill all cells crossed by a fast finger movement.
-        int x0 = m_brushLastCellX;
-        int y0 = m_brushLastCellY;
+        int x0 = m_fields->m_brushLastCellX;
+        int y0 = m_fields->m_brushLastCellY;
         int x1 = cellX;
         int y1 = cellY;
 
@@ -1319,8 +1313,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             stampBrushCell(this->getGridSnappedPos(cellPosition));
         }
 
-        m_brushLastCellX = cellX;
-        m_brushLastCellY = cellY;
+        m_fields->m_brushLastCellX = cellX;
+        m_fields->m_brushLastCellY = cellY;
     }
 
     bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) {
@@ -1328,17 +1322,17 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             return EditorUI::ccTouchBegan(touch, event);
         }
 
-        if (m_brushTouchID != -1) return true;
+        if (m_fields->m_brushTouchID != -1) return true;
 
-        m_brushTouchID = touch->getID();
-        m_brushHasLastCell = false;
+        m_fields->m_brushTouchID = touch->getID();
+        m_fields->m_brushHasLastCell = false;
 
         paintAtTouch(touch, event);
         return true;
     }
 
     void ccTouchMoved(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) {
-        if (!g_brushActive || touch->getID() != m_brushTouchID) {
+        if (!g_brushActive || touch->getID() != m_fields->m_brushTouchID) {
             EditorUI::ccTouchMoved(touch, event);
             return;
         }
@@ -1347,21 +1341,21 @@ class $modify(ArtStudioEditorUI, EditorUI) {
     }
 
     void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) {
-        if (!g_brushActive || touch->getID() != m_brushTouchID) {
+        if (!g_brushActive || touch->getID() != m_fields->m_brushTouchID) {
             EditorUI::ccTouchEnded(touch, event);
             return;
         }
 
-        m_brushTouchID = -1;
-        m_brushHasLastCell = false;
+        m_fields->m_brushTouchID = -1;
+        m_fields->m_brushHasLastCell = false;
     }
 
     bool init(LevelEditorLayer* editorLayer) {
         if (!EditorUI::init(editorLayer)) return false;
 
         g_brushActive = false;
-        m_brushTouchID = -1;
-        m_brushHasLastCell = false;
+        m_fields->m_brushTouchID = -1;
+        m_fields->m_brushHasLastCell = false;
 
         auto buildMode = alpha::editor_tabs::getMode(
             alpha::editor_tabs::Build
@@ -1372,7 +1366,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             return true;
         }
 
-        // Allium-style compact toolbar.
         std::vector<geode::Ref<CCNode>> buttons;
 
         auto addToolButton = [&buttons](
