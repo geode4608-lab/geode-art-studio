@@ -8,11 +8,12 @@
     "ios": "2.2091"
   },
   "id": "geode4608-lab.geode-art-studio",
-  "name": "Geode Art Studio",
+  "name": "Allium Plus",
   "version": "v1.0.0",
   "developer": "geode4608-lab",
-  "description": "Drawing tools inside the Geometry Dash editor",
+  "description": "Additional drawing tools for the Geometry Dash editor",
   "dependencies": {
-    "alphalaneous.editortab_api": ">=v3.0.0-beta.7"
+    "alphalaneous.editortab_api": ">=v3.0.0-beta.7",
+    "alk.allium": ">=1.0.13"
   }
 }
