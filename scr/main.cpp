@@ -1,4 +1,3 @@
-
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
@@ -47,9 +46,14 @@ protected:
         CCNode* visual = nullptr;
 
         if (std::string(text) == "+" || std::string(text) == "-") {
+            auto square = CCLayerColor::create(
+                {45, 75, 110, 255}, 20.f, 20.f
+            );
             auto label = CCLabelBMFont::create(text, "bigFont.fnt");
-            label->setScale(0.48f);
-            visual = label;
+            label->setScale(0.42f);
+            label->setPosition({10.f, 9.5f});
+            square->addChild(label);
+            visual = square;
         }
         else {
             visual = ButtonSprite::create(
@@ -241,33 +245,14 @@ protected:
         };
     }
 
-    void applyBaseColor(GameObject* object, ccColor3B color, float opacity) {
-        if (!object || !object->m_baseColor) return;
+    void applySelectedColor(GameObject* object, ccColor3B color, float opacity) {
+        if (!object) return;
 
-        auto data = object->m_baseColor;
+        auto data = g_settings.useDetail
+            ? object->m_detailColor
+            : object->m_baseColor;
 
-        data->m_customColor = color;
-        data->m_hsv.h = 0.f;
-        data->m_hsv.s = 1.f;
-        data->m_hsv.v = 1.f;
-        data->m_hsv.absoluteSaturation = false;
-        data->m_hsv.absoluteBrightness = false;
-        data->m_usesHSV = false;
-
-        data->m_opacity = std::clamp(
-            data->m_opacity * opacity, 0.f, 1.f
-        );
-
-        object->updateMainColor(color);
-
-        auto alpha = static_cast<GLubyte>(data->m_opacity * 255.f);
-        object->setOpacity(alpha);
-    }
-
-    void applyDetailColor(GameObject* object, ccColor3B color, float opacity) {
-        if (!object || !object->m_detailColor) return;
-
-        auto data = object->m_detailColor;
+        if (!data) return;
 
         data->m_customColor = color;
         data->m_hsv.h = 0.f;
@@ -276,16 +261,35 @@ protected:
         data->m_hsv.absoluteSaturation = false;
         data->m_hsv.absoluteBrightness = false;
         data->m_usesHSV = false;
-
         data->m_opacity = std::clamp(
             data->m_opacity * opacity, 0.f, 1.f
         );
 
-        object->updateSecondaryColor(color);
+        object->updateHSVState();
 
-        if (object->m_colorSprite) {
-            auto alpha = static_cast<GLubyte>(data->m_opacity * 255.f);
-            object->m_colorSprite->setOpacity(alpha);
+        if (object->m_baseColor) {
+            object->updateMainColor(
+                object->m_baseColor->m_customColor
+            );
+        }
+
+        if (object->m_detailColor) {
+            object->updateSecondaryColor(
+                object->m_detailColor->m_customColor
+            );
+        }
+
+        auto alpha = static_cast<GLubyte>(
+            data->m_opacity * 255.f
+        );
+
+        if (g_settings.useDetail) {
+            if (object->m_colorSprite) {
+                object->m_colorSprite->setOpacity(alpha);
+            }
+        }
+        else {
+            object->setOpacity(alpha);
         }
     }
 
@@ -360,10 +364,7 @@ protected:
 
             float opacity = opacityDist(m_random);
 
-            if (g_settings.useDetail)
-                applyDetailColor(object, finalColor, opacity);
-            else
-                applyBaseColor(object, finalColor, opacity);
+            applySelectedColor(object, finalColor, opacity);
 
             applied++;
         }
