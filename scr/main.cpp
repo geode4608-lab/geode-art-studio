@@ -1,4 +1,3 @@
-
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
@@ -282,59 +281,35 @@ protected:
         };
     }
 
-    void setObjectHSV(
+    // Записываем цвет непосредственно в данные конкретного объекта.
+    void setObjectCustomColor(
+        GameObject* object,
         GJSpriteColor* data,
-        ccColor3B targetColor
+        ccColor3B color
     ) {
-        if (!data) return;
+        if (!object || !data) return;
 
-        auto sourceHSV = rgbToHSV(data->m_customColor);
-        auto targetHSV = rgbToHSV(targetColor);
+        // Убираем привязку к цветовому каналу.
+        data->m_colorID = 0;
+        data->m_defaultColorID = 0;
 
-        float hueOffset = targetHSV.h - sourceHSV.h;
+        // Сохраняем индивидуальный RGB-цвет.
+        data->m_customColor = color;
 
-        while (hueOffset < 0.f) hueOffset += 360.f;
-        while (hueOffset >= 360.f) hueOffset -= 360.f;
+        // Сбрасываем HSV, поскольку цвет уже рассчитан заранее.
+        data->m_hsv.h = 0.f;
+        data->m_hsv.s = 1.f;
+        data->m_hsv.v = 1.f;
+        data->m_hsv.absoluteSaturation = false;
+        data->m_hsv.absoluteBrightness = false;
+        data->m_usesHSV = false;
 
-        // Исправление градиента: записываем новое смещение,
-        // а не накапливаем его поверх предыдущего.
-        data->m_hsv.h = hueOffset;
-
-        // Включаем применение HSV-данных игрой.
-        data->m_usesHSV = true;
-
-        if (sourceHSV.s > 0.001f) {
-            float factor = targetHSV.s / sourceHSV.s;
-
-            if (factor <= 2.f) {
-                data->m_hsv.s = std::clamp(factor, 0.f, 2.f);
-                data->m_hsv.absoluteSaturation = false;
-            }
-            else {
-                data->m_hsv.s = targetHSV.s;
-                data->m_hsv.absoluteSaturation = true;
-            }
+        // Отключаем активный канал для выбранной стороны.
+        if (g_settings.useDetail) {
+            object->m_activeDetailColorID = 0;
         }
         else {
-            data->m_hsv.s = targetHSV.s;
-            data->m_hsv.absoluteSaturation = true;
-        }
-
-        if (sourceHSV.v > 0.001f) {
-            float factor = targetHSV.v / sourceHSV.v;
-
-            if (factor <= 2.f) {
-                data->m_hsv.v = std::clamp(factor, 0.f, 2.f);
-                data->m_hsv.absoluteBrightness = false;
-            }
-            else {
-                data->m_hsv.v = targetHSV.v;
-                data->m_hsv.absoluteBrightness = true;
-            }
-        }
-        else {
-            data->m_hsv.v = targetHSV.v;
-            data->m_hsv.absoluteBrightness = true;
+            object->m_activeMainColorID = 0;
         }
     }
 
@@ -351,7 +326,7 @@ protected:
 
         if (!data) return;
 
-        setObjectHSV(data, color);
+        setObjectCustomColor(object, data, color);
 
         data->m_opacity = std::clamp(
             data->m_opacity * opacity,
