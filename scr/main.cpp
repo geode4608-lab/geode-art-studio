@@ -1,3 +1,4 @@
+
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
@@ -28,6 +29,43 @@ struct ArtStudioSettings {
 
 static ArtStudioSettings g_settings;
 
+struct ArtStudioHSV {
+    float h = 0.f;
+    float s = 0.f;
+    float v = 0.f;
+};
+
+static ArtStudioHSV rgbToHSV(ccColor3B color) {
+    float r = color.r / 255.f;
+    float g = color.g / 255.f;
+    float b = color.b / 255.f;
+
+    float maximum = std::max({r, g, b});
+    float minimum = std::min({r, g, b});
+    float delta = maximum - minimum;
+
+    ArtStudioHSV result;
+    result.v = maximum;
+    result.s = maximum <= 0.0001f ? 0.f : delta / maximum;
+
+    if (delta <= 0.0001f) {
+        result.h = 0.f;
+    }
+    else if (maximum == r) {
+        result.h = 60.f * std::fmod((g - b) / delta, 6.f);
+    }
+    else if (maximum == g) {
+        result.h = 60.f * (((b - r) / delta) + 2.f);
+    }
+    else {
+        result.h = 60.f * (((r - g) / delta) + 4.f);
+    }
+
+    if (result.h < 0.f) result.h += 360.f;
+
+    return result;
+}
+
 class ArtStudioPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_status = nullptr;
@@ -43,7 +81,6 @@ protected:
         auto menu = CCMenu::create();
         menu->setPosition({x, y});
 
-        // Обычная кнопка Geometry Dash с полноценной областью нажатия.
         auto sprite = ButtonSprite::create(
             text, 28, 0, scale, false,
             "bigFont.fnt", "GJ_button_01.png", 0.f
@@ -76,7 +113,6 @@ protected:
             );
         };
 
-        // Увеличенный размер кнопок + и -.
         addButton("-", 235.f, y, [value, step, update]() {
             *value = std::max(0.f, *value - step);
             update();
@@ -173,64 +209,112 @@ protected:
         float saturationFactor,
         float brightnessFactor
     ) {
-        float r = color.r / 255.f;
-        float g = color.g / 255.f;
-        float b = color.b / 255.f;
+        auto hsv = rgbToHSV(color);
 
-        float maximum = std::max({r, g, b});
-        float minimum = std::min({r, g, b});
-        float delta = maximum - minimum;
+        hsv.s = std::clamp(hsv.s * saturationFactor, 0.f, 1.f);
+        hsv.v = std::clamp(hsv.v * brightnessFactor, 0.f, 1.f);
 
-        float h = 0.f;
-        float s = maximum == 0.f ? 0.f : delta / maximum;
-        float v = maximum;
-
-        if (delta > 0.f) {
-            if (maximum == r)
-                h = 60.f * std::fmod((g - b) / delta, 6.f);
-            else if (maximum == g)
-                h = 60.f * (((b - r) / delta) + 2.f);
-            else
-                h = 60.f * (((r - g) / delta) + 4.f);
-        }
-
-        if (h < 0.f) h += 360.f;
-
-        s = std::clamp(s * saturationFactor, 0.f, 1.f);
-        v = std::clamp(v * brightnessFactor, 0.f, 1.f);
-
-        float c = v * s;
+        float c = hsv.v * hsv.s;
         float x = c * (1.f - std::fabs(
-            std::fmod(h / 60.f, 2.f) - 1.f
+            std::fmod(hsv.h / 60.f, 2.f) - 1.f
         ));
-        float m = v - c;
+        float m = hsv.v - c;
 
-        float rr = 0.f, gg = 0.f, bb = 0.f;
+        float r = 0.f;
+        float g = 0.f;
+        float b = 0.f;
 
-        if (h < 60.f) {
-            rr = c; gg = x;
+        if (hsv.h < 60.f) {
+            r = c; g = x;
         }
-        else if (h < 120.f) {
-            rr = x; gg = c;
+        else if (hsv.h < 120.f) {
+            r = x; g = c;
         }
-        else if (h < 180.f) {
-            gg = c; bb = x;
+        else if (hsv.h < 180.f) {
+            g = c; b = x;
         }
-        else if (h < 240.f) {
-            gg = x; bb = c;
+        else if (hsv.h < 240.f) {
+            g = x; b = c;
         }
-        else if (h < 300.f) {
-            rr = x; bb = c;
+        else if (hsv.h < 300.f) {
+            r = x; b = c;
         }
         else {
-            rr = c; bb = x;
+            r = c; b = x;
         }
 
         return {
-            static_cast<GLubyte>((rr + m) * 255.f),
-            static_cast<GLubyte>((gg + m) * 255.f),
-            static_cast<GLubyte>((bb + m) * 255.f)
+            static_cast<GLubyte>((r + m) * 255.f),
+            static_cast<GLubyte>((g + m) * 255.f),
+            static_cast<GLubyte>((b + m) * 255.f)
         };
+    }
+
+    // Переводим желаемый RGB в HSV-настройки объекта.
+    // HSV хранится относительно исходного цвета канала.
+    void setObjectHSV(
+        GameObject* object,
+        GJSpriteColor* data,
+        ccColor3B targetColor
+    ) {
+        if (!object || !data) return;
+
+        const bool isMain = !g_settings.useDetail;
+
+        // Получаем исходный цвет выбранного канала,
+        // а не цвет уже окрашенного спрайта.
+        auto sourceColor = object->colorForMode(
+            data->getColorMode(),
+            isMain
+        );
+
+        auto sourceHSV = rgbToHSV(sourceColor);
+        auto targetHSV = rgbToHSV(targetColor);
+
+        // Hue в Geometry Dash задаётся смещением.
+        float hueOffset = targetHSV.h - sourceHSV.h;
+
+        while (hueOffset < 0.f) hueOffset += 360.f;
+        while (hueOffset >= 360.f) hueOffset -= 360.f;
+
+        data->m_hsv.h = hueOffset;
+
+        // Saturation: используем множитель, если он позволяет
+        // получить нужный результат. Иначе включаем абсолютное значение.
+        if (sourceHSV.s > 0.001f) {
+            float factor = targetHSV.s / sourceHSV.s;
+
+            if (factor <= 2.f) {
+                data->m_hsv.s = factor;
+                data->m_hsv.absoluteSaturation = false;
+            }
+            else {
+                data->m_hsv.s = targetHSV.s;
+                data->m_hsv.absoluteSaturation = true;
+            }
+        }
+        else {
+            data->m_hsv.s = targetHSV.s;
+            data->m_hsv.absoluteSaturation = true;
+        }
+
+        // Brightness работает по тому же принципу.
+        if (sourceHSV.v > 0.001f) {
+            float factor = targetHSV.v / sourceHSV.v;
+
+            if (factor <= 2.f) {
+                data->m_hsv.v = factor;
+                data->m_hsv.absoluteBrightness = false;
+            }
+            else {
+                data->m_hsv.v = targetHSV.v;
+                data->m_hsv.absoluteBrightness = true;
+            }
+        }
+        else {
+            data->m_hsv.v = targetHSV.v;
+            data->m_hsv.absoluteBrightness = true;
+        }
     }
 
     void applySelectedColor(
@@ -246,15 +330,9 @@ protected:
 
         if (!data) return;
 
-        // Сохраняем цвет непосредственно в данных объекта.
-        data->m_customColor = color;
-
-        data->m_hsv.h = 0.f;
-        data->m_hsv.s = 1.f;
-        data->m_hsv.v = 1.f;
-        data->m_hsv.absoluteSaturation = false;
-        data->m_hsv.absoluteBrightness = false;
-        data->m_usesHSV = false;
+        // Не сбрасываем HSV и не подменяем цвет спрайта.
+        // Сохраняем преобразование в настоящих данных объекта.
+        setObjectHSV(object, data, color);
 
         data->m_opacity = std::clamp(
             data->m_opacity * opacity,
@@ -262,17 +340,15 @@ protected:
             1.f
         );
 
-        // Обновляем именно выбранный цветовой канал.
-        if (g_settings.useDetail) {
-            object->updateSecondaryColor(color);
-        }
-        else {
-            object->updateMainColor(color);
-        }
+        // Обновляем HSV-флаги самого GameObject.
+        object->updateHSVState();
 
-        // Важный шаг: сохраняем активные цвета в самом объекте,
-        // а не оставляем изменение только на отображаемом спрайте.
+        // Сохраняем активные цветовые режимы и HSV.
         object->saveActiveColors();
+
+        // Штатное обновление цвета объекта в редакторе.
+        // Эта функция пересчитывает Base и Detail через editorColorForMode.
+        object->updateObjectEditorColor();
 
         auto alpha = static_cast<GLubyte>(
             data->m_opacity * 255.f
