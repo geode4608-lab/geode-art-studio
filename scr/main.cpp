@@ -1,4 +1,3 @@
-
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
@@ -45,6 +44,16 @@ static std::mt19937 g_brushRandom{std::random_device{}()};
 
 static CCSprite* g_brushButtonBackground = nullptr;
 
+// Габариты объектов, сохранённых в наборах кисти.
+struct BrushBounds {
+    float width = 30.f;
+    float height = 30.f;
+    float offsetX = 0.f;
+    float offsetY = 0.f;
+};
+
+static std::vector<BrushBounds> g_brushSetBounds;
+
 static void updateBrushButtonVisual() {
     if (!g_brushButtonBackground) return;
 
@@ -63,6 +72,7 @@ static void loadBrushSetNames() {
     if (g_brushSetNames.empty()) {
         g_brushSelectedSet = -1;
         g_brushSetData.clear();
+        g_brushSetBounds.clear();
         return;
     }
 
@@ -78,12 +88,55 @@ static bool loadSelectedBrushSet() {
     if (g_brushSelectedSet < 0 ||
         g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
         g_brushSetData.clear();
+        g_brushSetBounds.clear();
         return false;
     }
 
     g_brushSetData = Mod::get()->getSavedValue<std::vector<std::string>>(
         fmt::format("brush-set-data-{}", g_brushSelectedSet), {}
     );
+
+    auto savedBounds =
+        Mod::get()->getSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-bounds-{}", g_brushSelectedSet), {}
+        );
+
+    g_brushSetBounds.clear();
+
+    for (auto const& saved : savedBounds) {
+        BrushBounds bounds;
+
+        std::stringstream stream(saved);
+        std::string part;
+        std::vector<float> values;
+
+        while (std::getline(stream, part, ',')) {
+            try {
+                values.push_back(std::stof(part));
+            }
+            catch (...) {
+                values.push_back(0.f);
+            }
+        }
+
+        if (values.size() >= 4) {
+            bounds.width = std::max(1.f, values[0]);
+            bounds.height = std::max(1.f, values[1]);
+            bounds.offsetX = values[2];
+            bounds.offsetY = values[3];
+        }
+
+        g_brushSetBounds.push_back(bounds);
+    }
+
+    // Совместимость со старыми наборами, в которых ещё нет габаритов.
+    while (g_brushSetBounds.size() < g_brushSetData.size()) {
+        g_brushSetBounds.push_back(BrushBounds{});
+    }
+
+    if (g_brushSetBounds.size() > g_brushSetData.size()) {
+        g_brushSetBounds.resize(g_brushSetData.size());
+    }
 
     g_brushSequentialIndex = 0;
     return !g_brushSetData.empty();
@@ -138,6 +191,38 @@ static std::string normalizeBrushObject(std::string const& source) {
     for (size_t i = 0; i + 1 < parts.size(); i += 2) {
         if (parts[i] == "2" || parts[i] == "3") {
             parts[i + 1] = "0";
+        }
+    }
+
+    std::string result;
+
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i) result += ",";
+        result += parts[i];
+    }
+
+    return result;
+}
+
+// Записывает координаты непосредственно в сериализованные данные объекта.
+static std::string setBrushObjectPosition(
+    std::string const& source,
+    cocos2d::CCPoint position
+) {
+    std::vector<std::string> parts;
+    std::stringstream stream(source);
+    std::string part;
+
+    while (std::getline(stream, part, ',')) {
+        parts.push_back(part);
+    }
+
+    for (size_t i = 0; i + 1 < parts.size(); i += 2) {
+        if (parts[i] == "2") {
+            parts[i + 1] = fmt::format("{:.3f}", position.x);
+        }
+        else if (parts[i] == "3") {
+            parts[i + 1] = fmt::format("{:.3f}", position.y);
         }
     }
 
@@ -291,15 +376,38 @@ protected:
         }
 
         std::vector<std::string> serializedObjects;
+        std::vector<std::string> serializedBounds;
 
         for (auto object : objects) {
             if (!object) continue;
 
             auto data = object->getSaveString(editor->m_editorLayer);
 
-            if (!data.empty()) {
-                serializedObjects.push_back(normalizeBrushObject(data));
-            }
+            if (data.empty()) continue;
+
+            serializedObjects.push_back(normalizeBrushObject(data));
+
+            // Сохраняем размеры и смещение рамки относительно позиции объекта.
+            auto rect = object->getObjectRect();
+
+            float width = std::max(1.f, rect.size.width);
+            float height = std::max(1.f, rect.size.height);
+
+            float offsetX =
+                rect.origin.x + rect.size.width * 0.5f -
+                object->getPositionX();
+
+            float offsetY =
+                rect.origin.y + rect.size.height * 0.5f -
+                object->getPositionY();
+
+            serializedBounds.push_back(fmt::format(
+                "{},{},{},{}",
+                width,
+                height,
+                offsetX,
+                offsetY
+            ));
         }
 
         if (serializedObjects.empty()) {
@@ -328,6 +436,11 @@ protected:
         Mod::get()->setSavedValue<std::vector<std::string>>(
             fmt::format("brush-set-data-{}", index),
             serializedObjects
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-bounds-{}", index),
+            serializedBounds
         );
 
         Mod::get()->setSavedValue<std::vector<std::string>>(
@@ -1229,7 +1342,54 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         int m_brushLastCellX = 0;
         int m_brushLastCellY = 0;
         bool m_brushHasLastCell = false;
+
+        CCDrawNode* m_brushPreviewNode = nullptr;
     };
+
+    // Рисует прямоугольник габаритов объекта в точке будущего размещения.
+    void drawBrushPreview(
+        cocos2d::CCPoint snappedPosition,
+        size_t selected
+    ) {
+        if (!m_fields->m_brushPreviewNode) return;
+
+        auto preview = m_fields->m_brushPreviewNode;
+        preview->clear();
+
+        if (selected >= g_brushSetBounds.size()) return;
+
+        auto const& bounds = g_brushSetBounds[selected];
+
+        float centerX = snappedPosition.x + bounds.offsetX;
+        float centerY = snappedPosition.y + bounds.offsetY;
+
+        float halfWidth = bounds.width * 0.5f;
+        float halfHeight = bounds.height * 0.5f;
+
+        CCPoint points[4] = {
+            ccp(centerX - halfWidth, centerY - halfHeight),
+            ccp(centerX + halfWidth, centerY - halfHeight),
+            ccp(centerX + halfWidth, centerY + halfHeight),
+            ccp(centerX - halfWidth, centerY + halfHeight)
+        };
+
+        auto outlineColor = ccc4f(0.15f, 0.85f, 1.f, 0.95f);
+
+        for (int i = 0; i < 4; i++) {
+            preview->drawSegment(
+                points[i],
+                points[(i + 1) % 4],
+                1.5f,
+                outlineColor
+            );
+        }
+    }
+
+    void clearBrushPreview() {
+        if (m_fields->m_brushPreviewNode) {
+            m_fields->m_brushPreviewNode->clear();
+        }
+    }
 
     void stampBrushCell(cocos2d::CCPoint snappedPosition) {
         if (!g_brushActive || g_brushSetData.empty()) return;
@@ -1249,13 +1409,14 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             g_brushSequentialIndex++;
         }
 
-        // Обновляем точку касания в мировых координатах редактора.
-        this->m_lastTouchPoint =
-            m_editorLayer->m_objectLayer->convertToWorldSpace(
-                snappedPosition
-            );
+        // Показываем рамку именно того объекта, который сейчас будет поставлен.
+        drawBrushPreview(snappedPosition, selected);
 
-        auto objectData = g_brushSetData[selected] + ";";
+        // Координаты записываются прямо в сериализованные данные.
+        auto objectData = setBrushObjectPosition(
+            g_brushSetData[selected],
+            snappedPosition
+        ) + ";";
 
         this->pasteObjects(objectData, false, false);
     }
@@ -1270,7 +1431,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             return;
         }
 
-        // Используем преобразование координат, аналогичное Allium.
         auto glPoint = CCDirector::get()->convertToGL(
             touch->getLocationInView()
         );
@@ -1380,6 +1540,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         m_fields->m_brushTouchID = -1;
         m_fields->m_brushHasLastCell = false;
+        clearBrushPreview();
     }
 
     bool init(LevelEditorLayer* editorLayer) {
@@ -1390,6 +1551,19 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         m_fields->m_brushTouchID = -1;
         m_fields->m_brushHasLastCell = false;
+        m_fields->m_brushPreviewNode = nullptr;
+
+        if (m_editorLayer && m_editorLayer->m_objectLayer) {
+            auto preview = CCDrawNode::create();
+
+            if (preview) {
+                m_fields->m_brushPreviewNode = preview;
+                m_editorLayer->m_objectLayer->addChild(
+                    preview,
+                    1000000
+                );
+            }
+        }
 
         auto buildMode = alpha::editor_tabs::getMode(
             alpha::editor_tabs::Build
@@ -1458,7 +1632,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         addToolButton(
             "alk.allium/BrushIcon.png",
             "allium-plus-object-brush",
-            [](CCMenuItemSpriteExtra*) {
+            [this](CCMenuItemSpriteExtra*) {
                 if (!g_brushActive) {
                     if (!loadSelectedBrushSet()) {
                         if (auto popup = ObjectBrushPopup::create()) {
@@ -1472,6 +1646,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 }
                 else {
                     g_brushActive = false;
+                    clearBrushPreview();
                 }
 
                 updateBrushButtonVisual();
