@@ -1,10 +1,11 @@
-
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
 #include <Geode/ui/SliderNode.hpp>
+#include <Geode/ui/TextInput.hpp>
 #include <alphalaneous.editortab_api/API.hpp>
 
+#include <utility>
 #include <random>
 #include <vector>
 #include <algorithm>
@@ -68,6 +69,67 @@ static ArtStudioHSV rgbToHSV(ccColor3B color) {
 
     return result;
 }
+
+class BrushSetNamePopup : public geode::Popup {
+protected:
+    geode::TextInput* m_input = nullptr;
+    std::function<void(std::string const&)> m_callback;
+
+    bool init() {
+        if (!Popup::init(280.f, 150.f)) return false;
+        setTitle("SAVE BRUSH SET");
+
+        m_input = geode::TextInput::create(220.f, "SET NAME");
+        if (!m_input) return false;
+
+        m_input->setCommonFilter(geode::CommonFilter::Text);
+        m_input->setMaxCharCount(24);
+        m_input->setPosition({140.f, 82.f});
+        m_mainLayer->addChild(m_input);
+
+        auto menu = CCMenu::create();
+        menu->setPosition({140.f, 35.f});
+
+        auto sprite = ButtonSprite::create(
+            "SAVE", 52, 0, 0.34f, false,
+            "bigFont.fnt", "GJ_button_01.png", 0.f
+        );
+
+        auto button = CCMenuItemExt::createSpriteExtra(
+            sprite,
+            [this](CCMenuItemSpriteExtra*) {
+                auto name = m_input ? m_input->getString() : "";
+                if (name.empty()) return;
+
+                if (m_callback) {
+                    m_callback(name);
+                }
+
+                this->onClose(nullptr);
+            }
+        );
+
+        menu->addChild(button);
+        m_mainLayer->addChild(menu);
+        return true;
+    }
+
+public:
+    static BrushSetNamePopup* create(
+        std::function<void(std::string const&)> callback
+    ) {
+        auto ret = new BrushSetNamePopup();
+        ret->m_callback = std::move(callback);
+
+        if (ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+
+        delete ret;
+        return nullptr;
+    }
+};
 
 class ArtStudioPopup : public geode::Popup {
 protected:
@@ -454,6 +516,141 @@ protected:
         }
     }
 
+    void saveBrushSet(
+        std::vector<GameObject*> const& objects,
+        std::string const& name
+    ) {
+        auto editor = EditorUI::get();
+
+        if (!editor || !editor->m_editorLayer) {
+            m_status->setString("EDITOR NOT READY");
+            return;
+        }
+
+        std::vector<std::string> serializedObjects;
+        serializedObjects.reserve(objects.size());
+
+        for (auto object : objects) {
+            if (!object) continue;
+
+            auto objectData = object->getSaveString(editor->m_editorLayer);
+            if (!objectData.empty()) {
+                serializedObjects.push_back(std::move(objectData));
+            }
+        }
+
+        if (serializedObjects.empty()) {
+            m_status->setString("NOTHING TO SAVE");
+            return;
+        }
+
+        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            {}
+        );
+
+        auto it = std::find(names.begin(), names.end(), name);
+        size_t setIndex = 0;
+
+        if (it == names.end()) {
+            setIndex = names.size();
+            names.push_back(name);
+        }
+        else {
+            setIndex = static_cast<size_t>(
+                std::distance(names.begin(), it)
+            );
+        }
+
+        auto dataKey = fmt::format("brush-set-data-{}", setIndex);
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            dataKey,
+            serializedObjects
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            names
+        );
+
+        m_status->setString(
+            fmt::format("SAVED: {}", name).c_str()
+        );
+
+        log::info(
+            "Geode Art Studio: saved brush set '{}' with {} objects",
+            name,
+            serializedObjects.size()
+        );
+    }
+
+    void promptSaveBrushSet() {
+        auto objects = getSelectedObjects();
+
+        if (objects.empty()) {
+            m_status->setString("SELECT OBJECTS FIRST");
+            return;
+        }
+
+        std::vector<GameObject*> uniqueObjects;
+        uniqueObjects.reserve(objects.size());
+
+        for (auto object : objects) {
+            if (object && std::find(
+                uniqueObjects.begin(), uniqueObjects.end(), object
+            ) == uniqueObjects.end()) {
+                uniqueObjects.push_back(object);
+            }
+        }
+
+        auto popup = BrushSetNamePopup::create(
+            [this, uniqueObjects](std::string const& name) {
+                saveBrushSet(uniqueObjects, name);
+            }
+        );
+
+        if (popup) popup->show();
+    }
+
+    void showSavedBrushSets() {
+        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            {}
+        );
+
+        if (names.empty()) {
+            FLAlertLayer::create(
+                "SAVED BRUSH SETS",
+                "No brush sets saved yet.",
+                "OK"
+            )->show();
+            return;
+        }
+
+        std::string message;
+
+        for (size_t i = 0; i < names.size(); i++) {
+            auto dataKey = fmt::format("brush-set-data-{}", i);
+            auto objects = Mod::get()->getSavedValue<std::vector<std::string>>(
+                dataKey,
+                {}
+            );
+
+            message += fmt::format(
+                "{}  ({} objects)\n",
+                names[i],
+                objects.size()
+            );
+        }
+
+        FLAlertLayer::create(
+            "SAVED BRUSH SETS",
+            message.c_str(),
+            "OK"
+        )->show();
+    }
+
     void applySettings() {
         auto objects = getSelectedObjects();
 
@@ -702,6 +899,14 @@ protected:
                 g_settings.useGradient ? "[x]" : "[ ]"
             );
         }, 0.19f);
+
+        addButton("SETS", 260.f, 67.f, [this]() {
+            showSavedBrushSets();
+        }, 0.23f);
+
+        addButton("SAVE SET", 270.f, 35.f, [this]() {
+            promptSaveBrushSet();
+        }, 0.24f);
 
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
         m_status->setScale(0.25f);
