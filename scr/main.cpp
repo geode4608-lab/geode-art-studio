@@ -43,27 +43,14 @@ protected:
         auto menu = CCMenu::create();
         menu->setPosition({x, y});
 
-        CCNode* visual = nullptr;
-
-        if (std::string(text) == "+" || std::string(text) == "-") {
-            auto square = CCLayerColor::create(
-                {45, 75, 110, 255}, 20.f, 20.f
-            );
-            auto label = CCLabelBMFont::create(text, "bigFont.fnt");
-            label->setScale(0.42f);
-            label->setPosition({10.f, 9.5f});
-            square->addChild(label);
-            visual = square;
-        }
-        else {
-            visual = ButtonSprite::create(
-                text, 24, 0, scale, false,
-                "bigFont.fnt", "GJ_button_01.png", 0.f
-            );
-        }
+        // Обычная кнопка Geometry Dash с полноценной областью нажатия.
+        auto sprite = ButtonSprite::create(
+            text, 28, 0, scale, false,
+            "bigFont.fnt", "GJ_button_01.png", 0.f
+        );
 
         auto item = CCMenuItemExt::createSpriteExtra(
-            visual,
+            sprite,
             [callback](CCMenuItemSpriteExtra*) {
                 callback();
             }
@@ -89,15 +76,16 @@ protected:
             );
         };
 
+        // Увеличенный размер кнопок + и -.
         addButton("-", 235.f, y, [value, step, update]() {
             *value = std::max(0.f, *value - step);
             update();
-        }, 0.25f);
+        }, 0.48f);
 
         addButton("+", 280.f, y, [value, maximum, step, update]() {
             *value = std::min(maximum, *value + step);
             update();
-        }, 0.25f);
+        }, 0.48f);
 
         update();
     }
@@ -245,7 +233,11 @@ protected:
         };
     }
 
-    void applySelectedColor(GameObject* object, ccColor3B color, float opacity) {
+    void applySelectedColor(
+        GameObject* object,
+        ccColor3B color,
+        float opacity
+    ) {
         if (!object) return;
 
         auto data = g_settings.useDetail
@@ -254,30 +246,33 @@ protected:
 
         if (!data) return;
 
+        // Сохраняем цвет непосредственно в данных объекта.
         data->m_customColor = color;
+
         data->m_hsv.h = 0.f;
         data->m_hsv.s = 1.f;
         data->m_hsv.v = 1.f;
         data->m_hsv.absoluteSaturation = false;
         data->m_hsv.absoluteBrightness = false;
         data->m_usesHSV = false;
+
         data->m_opacity = std::clamp(
-            data->m_opacity * opacity, 0.f, 1.f
+            data->m_opacity * opacity,
+            0.f,
+            1.f
         );
 
-        object->updateHSVState();
-
-        if (object->m_baseColor) {
-            object->updateMainColor(
-                object->m_baseColor->m_customColor
-            );
+        // Обновляем именно выбранный цветовой канал.
+        if (g_settings.useDetail) {
+            object->updateSecondaryColor(color);
+        }
+        else {
+            object->updateMainColor(color);
         }
 
-        if (object->m_detailColor) {
-            object->updateSecondaryColor(
-                object->m_detailColor->m_customColor
-            );
-        }
+        // Важный шаг: сохраняем активные цвета в самом объекте,
+        // а не оставляем изменение только на отображаемом спрайте.
+        object->saveActiveColors();
 
         auto alpha = static_cast<GLubyte>(
             data->m_opacity * 255.f
@@ -345,15 +340,23 @@ protected:
             object->addRotation(rotationDist(m_random), 0.f);
 
             float scaleFactor = scaleDist(m_random);
-            object->updateCustomScaleX(object->getScaleX() * scaleFactor);
-            object->updateCustomScaleY(object->getScaleY() * scaleFactor);
+
+            object->updateCustomScaleX(
+                object->getScaleX() * scaleFactor
+            );
+
+            object->updateCustomScaleY(
+                object->getScaleY() * scaleFactor
+            );
 
             float t = total <= 1
                 ? 0.f
                 : static_cast<float>(i) / (total - 1);
 
             auto gradientColor = interpolateColor(
-                g_settings.color1, g_settings.color2, t
+                g_settings.color1,
+                g_settings.color2,
+                t
             );
 
             auto finalColor = adjustColor(
@@ -383,43 +386,84 @@ protected:
         if (!Popup::init(320.f, 290.f)) return false;
         setTitle("GEODE ART STUDIO");
 
-        addRangeRow("ROTATION", &g_settings.rotation, 180.f, 5.f, 244.f,
-            [](float v) { return fmt::format("-{:.0f}/+{:.0f}", v, v); });
+        addRangeRow(
+            "ROTATION",
+            &g_settings.rotation,
+            180.f, 5.f, 244.f,
+            [](float v) {
+                return fmt::format("-{:.0f}/+{:.0f}", v, v);
+            }
+        );
 
-        addRangeRow("SCALE", &g_settings.scale, 90.f, 5.f, 222.f,
-            [](float v) { return fmt::format("{:.0f}%/{:.0f}%", 100.f-v, 100.f+v); });
+        addRangeRow(
+            "SCALE",
+            &g_settings.scale,
+            90.f, 5.f, 222.f,
+            [](float v) {
+                return fmt::format(
+                    "{:.0f}%/{:.0f}%",
+                    100.f - v,
+                    100.f + v
+                );
+            }
+        );
 
-        addRangeRow("SATURATION", &g_settings.saturation, 100.f, 5.f, 200.f,
-            [](float v) { return fmt::format("-{:.0f}/+{:.0f}%", v, v); });
+        addRangeRow(
+            "SATURATION",
+            &g_settings.saturation,
+            100.f, 5.f, 200.f,
+            [](float v) {
+                return fmt::format("-{:.0f}/+{:.0f}%", v, v);
+            }
+        );
 
-        addRangeRow("BRIGHTNESS", &g_settings.brightness, 100.f, 5.f, 178.f,
-            [](float v) { return fmt::format("-{:.0f}/+{:.0f}%", v, v); });
+        addRangeRow(
+            "BRIGHTNESS",
+            &g_settings.brightness,
+            100.f, 5.f, 178.f,
+            [](float v) {
+                return fmt::format("-{:.0f}/+{:.0f}%", v, v);
+            }
+        );
 
-        addRangeRow("OPACITY", &g_settings.opacity, 100.f, 5.f, 156.f,
-            [](float v) { return fmt::format("-{:.0f}/+{:.0f}%", v, v); });
+        addRangeRow(
+            "OPACITY",
+            &g_settings.opacity,
+            100.f, 5.f, 156.f,
+            [](float v) {
+                return fmt::format("-{:.0f}/+{:.0f}%", v, v);
+            }
+        );
 
         addLabel("COLOR 1", 53.f, 127.f);
+
         addButton("PICK", 145.f, 127.f, [this]() {
             openColorPicker(false);
         }, 0.28f);
 
-        m_color1Preview = CCLayerColor::create(g_settings.color1, 25.f, 16.f);
+        m_color1Preview = CCLayerColor::create(
+            g_settings.color1, 25.f, 16.f
+        );
         m_color1Preview->setPosition({190.f, 119.f});
         m_mainLayer->addChild(m_color1Preview);
 
         addLabel("COLOR 2", 53.f, 104.f);
+
         addButton("PICK", 145.f, 104.f, [this]() {
             openColorPicker(true);
         }, 0.28f);
 
-        m_color2Preview = CCLayerColor::create(g_settings.color2, 25.f, 16.f);
+        m_color2Preview = CCLayerColor::create(
+            g_settings.color2, 25.f, 16.f
+        );
         m_color2Preview->setPosition({190.f, 96.f});
         m_mainLayer->addChild(m_color2Preview);
 
         addLabel("TARGET", 75.f, 76.f);
 
         auto targetState = CCLabelBMFont::create(
-            g_settings.useDetail ? "DETAIL" : "BASE", "bigFont.fnt"
+            g_settings.useDetail ? "DETAIL" : "BASE",
+            "bigFont.fnt"
         );
         targetState->setScale(0.34f);
         targetState->setPosition({125.f, 76.f});
@@ -427,13 +471,16 @@ protected:
 
         addButton("SWITCH", 185.f, 76.f, [targetState]() {
             g_settings.useDetail = !g_settings.useDetail;
-            targetState->setString(g_settings.useDetail ? "DETAIL" : "BASE");
+            targetState->setString(
+                g_settings.useDetail ? "DETAIL" : "BASE"
+            );
         }, 0.27f);
 
         addLabel("GRADIENT", 65.f, 53.f);
 
         auto modeState = CCLabelBMFont::create(
-            g_settings.positionMode ? "POSITION" : "ORDER", "bigFont.fnt"
+            g_settings.positionMode ? "POSITION" : "ORDER",
+            "bigFont.fnt"
         );
         modeState->setScale(0.34f);
         modeState->setPosition({135.f, 53.f});
@@ -441,7 +488,9 @@ protected:
 
         addButton("SWITCH", 215.f, 53.f, [modeState]() {
             g_settings.positionMode = !g_settings.positionMode;
-            modeState->setString(g_settings.positionMode ? "POSITION" : "ORDER");
+            modeState->setString(
+                g_settings.positionMode ? "POSITION" : "ORDER"
+            );
         }, 0.27f);
 
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
