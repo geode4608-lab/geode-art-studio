@@ -1,3 +1,4 @@
+
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
@@ -131,6 +132,219 @@ public:
     }
 };
 
+class ObjectBrushPopup : public geode::Popup {
+protected:
+    CCLabelBMFont* m_status = nullptr;
+
+    std::vector<GameObject*> getSelectedObjects() {
+        std::vector<GameObject*> objects;
+        auto editor = EditorUI::get();
+        if (!editor) return objects;
+
+        if (editor->m_selectedObjects && editor->m_selectedObjects->count() > 0) {
+            for (int i = 0; i < editor->m_selectedObjects->count(); i++) {
+                auto object = static_cast<GameObject*>(
+                    editor->m_selectedObjects->objectAtIndex(i)
+                );
+                if (object) objects.push_back(object);
+            }
+        }
+        else if (editor->m_selectedObject) {
+            objects.push_back(editor->m_selectedObject);
+        }
+
+        std::vector<GameObject*> uniqueObjects;
+        for (auto object : objects) {
+            if (object && std::find(
+                uniqueObjects.begin(), uniqueObjects.end(), object
+            ) == uniqueObjects.end()) {
+                uniqueObjects.push_back(object);
+            }
+        }
+
+        return uniqueObjects;
+    }
+
+    void addActionButton(
+        const char* text,
+        float x,
+        std::function<void()> callback
+    ) {
+        auto menu = CCMenu::create();
+        menu->setPosition({x, 82.f});
+
+        auto sprite = ButtonSprite::create(
+            text, 90, 0, 0.42f, false,
+            "bigFont.fnt", "GJ_button_02.png", 0.f
+        );
+
+        auto button = CCMenuItemExt::createSpriteExtra(
+            sprite,
+            [callback](CCMenuItemSpriteExtra*) {
+                callback();
+            }
+        );
+
+        menu->addChild(button);
+        m_mainLayer->addChild(menu);
+    }
+
+    void saveSelectedSet(std::string const& name) {
+        auto editor = EditorUI::get();
+
+        if (!editor || !editor->m_editorLayer) {
+            m_status->setString("EDITOR NOT READY");
+            return;
+        }
+
+        auto objects = getSelectedObjects();
+
+        if (objects.empty()) {
+            m_status->setString("SELECT OBJECTS FIRST");
+            return;
+        }
+
+        std::vector<std::string> serializedObjects;
+
+        for (auto object : objects) {
+            auto data = object->getSaveString(editor->m_editorLayer);
+
+            if (!data.empty()) {
+                serializedObjects.push_back(std::move(data));
+            }
+        }
+
+        if (serializedObjects.empty()) {
+            m_status->setString("NOTHING TO SAVE");
+            return;
+        }
+
+        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            {}
+        );
+
+        auto it = std::find(names.begin(), names.end(), name);
+        size_t index = 0;
+
+        if (it == names.end()) {
+            index = names.size();
+            names.push_back(name);
+        }
+        else {
+            index = static_cast<size_t>(
+                std::distance(names.begin(), it)
+            );
+        }
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-data-{}", index),
+            serializedObjects
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            names
+        );
+
+        m_status->setString(
+            fmt::format("SAVED: {}", name).c_str()
+        );
+
+        log::info(
+            "Allium Plus: saved brush set '{}' with {} objects",
+            name,
+            serializedObjects.size()
+        );
+    }
+
+    void promptSaveSet() {
+        if (getSelectedObjects().empty()) {
+            m_status->setString("SELECT OBJECTS FIRST");
+            return;
+        }
+
+        auto popup = BrushSetNamePopup::create(
+            [this](std::string const& name) {
+                saveSelectedSet(name);
+            }
+        );
+
+        if (popup) popup->show();
+    }
+
+    void showSets() {
+        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            {}
+        );
+
+        if (names.empty()) {
+            FLAlertLayer::create(
+                "SAVED BRUSH SETS",
+                "No brush sets saved yet.",
+                "OK"
+            )->show();
+            return;
+        }
+
+        std::string message;
+
+        for (size_t i = 0; i < names.size(); i++) {
+            auto objects = Mod::get()->getSavedValue<std::vector<std::string>>(
+                fmt::format("brush-set-data-{}", i),
+                {}
+            );
+
+            message += fmt::format(
+                "{}  ({} objects)\n",
+                names[i],
+                objects.size()
+            );
+        }
+
+        FLAlertLayer::create(
+            "SAVED BRUSH SETS",
+            message.c_str(),
+            "OK"
+        )->show();
+    }
+
+    bool init() {
+        if (!Popup::init(300.f, 190.f)) return false;
+
+        setTitle("OBJECT BRUSH");
+
+        addActionButton("SAVE SET", 85.f, [this]() {
+            promptSaveSet();
+        });
+
+        addActionButton("SAVED SETS", 215.f, [this]() {
+            showSets();
+        });
+
+        m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
+        m_status->setScale(0.28f);
+        m_status->setPosition({150.f, 38.f});
+        m_mainLayer->addChild(m_status);
+
+        return true;
+    }
+
+public:
+    static ObjectBrushPopup* create() {
+        auto ret = new ObjectBrushPopup();
+
+        if (ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+
+        delete ret;
+        return nullptr;
+    }
+};
+
 class ArtStudioPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_status = nullptr;
@@ -140,8 +354,11 @@ protected:
     std::mt19937 m_random{std::random_device{}()};
 
     void addButton(
-        const char* text, float x, float y,
-        std::function<void()> callback, float scale = 0.36f
+        const char* text,
+        float x,
+        float y,
+        std::function<void()> callback,
+        float scale = 0.36f
     ) {
         auto menu = CCMenu::create();
         menu->setPosition({x, y});
@@ -288,8 +505,6 @@ protected:
             second.b
         });
 
-        // У серого цвета Hue не определён — берём оттенок второго
-        // цветного конца, чтобы переход не проходил через красный.
         if (firstHSV.s <= 0.001f && secondHSV.s > 0.001f) {
             firstHSV.h = secondHSV.h;
         }
@@ -297,7 +512,6 @@ protected:
             secondHSV.h = firstHSV.h;
         }
 
-        // Кратчайший путь по цветовому кругу.
         float hueDelta = std::fmod(
             secondHSV.h - firstHSV.h + 540.f,
             360.f
@@ -305,6 +519,7 @@ protected:
 
         ArtStudioHSV result;
         result.h = firstHSV.h + hueDelta * t;
+
         while (result.h < 0.f) result.h += 360.f;
         while (result.h >= 360.f) result.h -= 360.f;
 
@@ -320,7 +535,6 @@ protected:
             1.f
         );
 
-        // HSV -> RGB, по той же схеме, что и в adjustColor().
         float c = result.v * result.s;
         float x = c * (1.f - std::fabs(
             std::fmod(result.h / 60.f, 2.f) - 1.f
@@ -430,7 +644,6 @@ protected:
         while (hueOffset < 0.f) hueOffset += 360.f;
         while (hueOffset >= 360.f) hueOffset -= 360.f;
 
-        // Используем проверенное накопление HSV-смещения.
         data->m_hsv.h = std::fmod(
             data->m_hsv.h + hueOffset + 360.f,
             360.f
@@ -514,141 +727,6 @@ protected:
         else {
             object->setOpacity(alpha);
         }
-    }
-
-    void saveBrushSet(
-        std::vector<GameObject*> const& objects,
-        std::string const& name
-    ) {
-        auto editor = EditorUI::get();
-
-        if (!editor || !editor->m_editorLayer) {
-            m_status->setString("EDITOR NOT READY");
-            return;
-        }
-
-        std::vector<std::string> serializedObjects;
-        serializedObjects.reserve(objects.size());
-
-        for (auto object : objects) {
-            if (!object) continue;
-
-            auto objectData = object->getSaveString(editor->m_editorLayer);
-            if (!objectData.empty()) {
-                serializedObjects.push_back(std::move(objectData));
-            }
-        }
-
-        if (serializedObjects.empty()) {
-            m_status->setString("NOTHING TO SAVE");
-            return;
-        }
-
-        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            {}
-        );
-
-        auto it = std::find(names.begin(), names.end(), name);
-        size_t setIndex = 0;
-
-        if (it == names.end()) {
-            setIndex = names.size();
-            names.push_back(name);
-        }
-        else {
-            setIndex = static_cast<size_t>(
-                std::distance(names.begin(), it)
-            );
-        }
-
-        auto dataKey = fmt::format("brush-set-data-{}", setIndex);
-
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            dataKey,
-            serializedObjects
-        );
-
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            names
-        );
-
-        m_status->setString(
-            fmt::format("SAVED: {}", name).c_str()
-        );
-
-        log::info(
-            "Geode Art Studio: saved brush set '{}' with {} objects",
-            name,
-            serializedObjects.size()
-        );
-    }
-
-    void promptSaveBrushSet() {
-        auto objects = getSelectedObjects();
-
-        if (objects.empty()) {
-            m_status->setString("SELECT OBJECTS FIRST");
-            return;
-        }
-
-        std::vector<GameObject*> uniqueObjects;
-        uniqueObjects.reserve(objects.size());
-
-        for (auto object : objects) {
-            if (object && std::find(
-                uniqueObjects.begin(), uniqueObjects.end(), object
-            ) == uniqueObjects.end()) {
-                uniqueObjects.push_back(object);
-            }
-        }
-
-        auto popup = BrushSetNamePopup::create(
-            [this, uniqueObjects](std::string const& name) {
-                saveBrushSet(uniqueObjects, name);
-            }
-        );
-
-        if (popup) popup->show();
-    }
-
-    void showSavedBrushSets() {
-        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            {}
-        );
-
-        if (names.empty()) {
-            FLAlertLayer::create(
-                "SAVED BRUSH SETS",
-                "No brush sets saved yet.",
-                "OK"
-            )->show();
-            return;
-        }
-
-        std::string message;
-
-        for (size_t i = 0; i < names.size(); i++) {
-            auto dataKey = fmt::format("brush-set-data-{}", i);
-            auto objects = Mod::get()->getSavedValue<std::vector<std::string>>(
-                dataKey,
-                {}
-            );
-
-            message += fmt::format(
-                "{}  ({} objects)\n",
-                names[i],
-                objects.size()
-            );
-        }
-
-        FLAlertLayer::create(
-            "SAVED BRUSH SETS",
-            message.c_str(),
-            "OK"
-        )->show();
     }
 
     void applySettings() {
@@ -780,14 +858,14 @@ protected:
         );
 
         log::info(
-            "Geode Art Studio: applied settings to {} objects",
+            "Allium Plus: applied settings to {} objects",
             applied
         );
     }
 
     bool init() {
         if (!Popup::init(460.f, 300.f)) return false;
-        setTitle("GEODE ART STUDIO");
+        setTitle("OBJECT SETTINGS");
 
         addRangeSlider(
             "ROTATION", &g_settings.rotation, 180.f, 5.f,
@@ -900,14 +978,6 @@ protected:
             );
         }, 0.19f);
 
-        addButton("SETS", 260.f, 67.f, [this]() {
-            showSavedBrushSets();
-        }, 0.23f);
-
-        addButton("SAVE SET", 270.f, 35.f, [this]() {
-            promptSaveBrushSet();
-        }, 0.24f);
-
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
         m_status->setScale(0.25f);
         m_status->setPosition({155.f, 35.f});
@@ -965,7 +1035,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         );
 
         if (!buildMode) {
-            log::warn("Geode Art Studio: Build mode not found");
+            log::warn("Allium Plus: Build mode not found");
             return true;
         }
 
@@ -975,13 +1045,13 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         auto menu = CCMenu::create();
         menu->setPosition({0.f, 0.f});
 
-        auto sprite = ButtonSprite::create(
-            "ART STUDIO", 110, 0, 0.7f, false,
-            "bigFont.fnt", "GJ_button_01.png", 0.f
+        auto settingsSprite = ButtonSprite::create(
+            "SET", 48, 0, 0.48f, false,
+            "bigFont.fnt", "GJ_button_02.png", 0.f
         );
 
-        auto button = CCMenuItemExt::createSpriteExtra(
-            sprite,
+        auto settingsButton = CCMenuItemExt::createSpriteExtra(
+            settingsSprite,
             [](CCMenuItemSpriteExtra*) {
                 if (auto popup = ArtStudioPopup::create()) {
                     popup->show();
@@ -989,19 +1059,38 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             }
         );
 
-        menu->addChild(button);
+        settingsButton->setPosition({-30.f, 0.f});
+        menu->addChild(settingsButton);
+
+        auto brushSprite = ButtonSprite::create(
+            "BR", 48, 0, 0.48f, false,
+            "bigFont.fnt", "GJ_button_02.png", 0.f
+        );
+
+        auto brushButton = CCMenuItemExt::createSpriteExtra(
+            brushSprite,
+            [](CCMenuItemSpriteExtra*) {
+                if (auto popup = ObjectBrushPopup::create()) {
+                    popup->show();
+                }
+            }
+        );
+
+        brushButton->setPosition({30.f, 0.f});
+        menu->addChild(brushButton);
+
         tabNode->addChild(menu);
 
-        auto icon = geode::Label::create("AS", "bigFont.fnt");
+        auto icon = geode::Label::create("AP", "bigFont.fnt");
 
         buildMode->createTab(
-            "geode-art-studio-tab",
+            "allium-plus-tab",
             tabNode,
             icon,
             100
         );
 
-        log::info("Geode Art Studio tab initialized!");
+        log::info("Allium Plus tab initialized!");
         return true;
     }
 };
