@@ -44,7 +44,6 @@ static std::mt19937 g_brushRandom{std::random_device{}()};
 
 static CCSprite* g_brushButtonBackground = nullptr;
 
-// Габариты объектов, сохранённых в наборах кисти.
 struct BrushBounds {
     float width = 30.f;
     float height = 30.f;
@@ -129,7 +128,6 @@ static bool loadSelectedBrushSet() {
         g_brushSetBounds.push_back(bounds);
     }
 
-    // Совместимость со старыми наборами, в которых ещё нет габаритов.
     while (g_brushSetBounds.size() < g_brushSetData.size()) {
         g_brushSetBounds.push_back(BrushBounds{});
     }
@@ -204,7 +202,6 @@ static std::string normalizeBrushObject(std::string const& source) {
     return result;
 }
 
-// Записывает координаты непосредственно в сериализованные данные объекта.
 static std::string setBrushObjectPosition(
     std::string const& source,
     cocos2d::CCPoint position
@@ -387,7 +384,6 @@ protected:
 
             serializedObjects.push_back(normalizeBrushObject(data));
 
-            // Сохраняем размеры и смещение рамки относительно позиции объекта.
             auto rect = object->getObjectRect();
 
             float width = std::max(1.f, rect.size.width);
@@ -1346,7 +1342,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         CCDrawNode* m_brushPreviewNode = nullptr;
     };
 
-    // Рисует прямоугольник габаритов объекта в точке будущего размещения.
     void drawBrushPreview(
         cocos2d::CCPoint snappedPosition,
         size_t selected
@@ -1391,6 +1386,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         }
     }
 
+    // Здесь изменено размещение: объект и рамка опускаются на половину клетки.
     void stampBrushCell(cocos2d::CCPoint snappedPosition) {
         if (!g_brushActive || g_brushSetData.empty()) return;
         if (!m_editorLayer || !m_editorLayer->m_objectLayer) return;
@@ -1409,13 +1405,16 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             g_brushSequentialIndex++;
         }
 
-        // Показываем рамку именно того объекта, который сейчас будет поставлен.
-        drawBrushPreview(snappedPosition, selected);
+        auto adjustedPosition = snappedPosition;
 
-        // Координаты записываются прямо в сериализованные данные.
+        float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
+        adjustedPosition.y -= gridSize * 0.5f;
+
+        drawBrushPreview(adjustedPosition, selected);
+
         auto objectData = setBrushObjectPosition(
             g_brushSetData[selected],
-            snappedPosition
+            adjustedPosition
         ) + ";";
 
         this->pasteObjects(objectData, false, false);
