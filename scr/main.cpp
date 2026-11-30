@@ -1,4 +1,5 @@
 
+
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
@@ -33,6 +34,49 @@ struct ArtStudioSettings {
 };
 
 static ArtStudioSettings g_settings;
+
+// Object Brush runtime state.
+static std::vector<std::string> g_brushSetNames;
+static std::vector<std::string> g_brushSetData;
+static int g_brushSelectedSet = -1;
+static bool g_brushRandomMode = false;
+static bool g_brushActive = false;
+static size_t g_brushSequentialIndex = 0;
+static std::mt19937 g_brushRandom{std::random_device{}()};
+
+static void loadBrushSetNames() {
+    g_brushSetNames = Mod::get()->getSavedValue<std::vector<std::string>>(
+        "brush-set-names", {}
+    );
+
+    if (g_brushSetNames.empty()) {
+        g_brushSelectedSet = -1;
+        g_brushSetData.clear();
+        return;
+    }
+
+    if (g_brushSelectedSet < 0 ||
+        g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
+        g_brushSelectedSet = 0;
+    }
+}
+
+static bool loadSelectedBrushSet() {
+    loadBrushSetNames();
+
+    if (g_brushSelectedSet < 0 ||
+        g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
+        g_brushSetData.clear();
+        return false;
+    }
+
+    g_brushSetData = Mod::get()->getSavedValue<std::vector<std::string>>(
+        fmt::format("brush-set-data-{}", g_brushSelectedSet), {}
+    );
+
+    g_brushSequentialIndex = 0;
+    return !g_brushSetData.empty();
+}
 
 struct ArtStudioHSV {
     float h = 0.f;
@@ -146,6 +190,7 @@ protected:
                 auto object = static_cast<GameObject*>(
                     editor->m_selectedObjects->objectAtIndex(i)
                 );
+
                 if (object) objects.push_back(object);
             }
         }
@@ -154,6 +199,7 @@ protected:
         }
 
         std::vector<GameObject*> uniqueObjects;
+
         for (auto object : objects) {
             if (object && std::find(
                 uniqueObjects.begin(), uniqueObjects.end(), object
@@ -171,7 +217,7 @@ protected:
         std::function<void()> callback
     ) {
         auto menu = CCMenu::create();
-        menu->setPosition({x, 82.f});
+        menu->setPosition({x, 188.f});
 
         auto sprite = ButtonSprite::create(
             text, 90, 0, 0.42f, false,
@@ -206,8 +252,15 @@ protected:
 
         std::vector<std::string> serializedObjects;
 
+        // A brush set is a palette: normalize each object to its own origin
+        // so it is centered on the grid cell when stamped.
         for (auto object : objects) {
+            auto originalPosition = object->getPosition();
+            object->setPosition({0.f, 0.f});
+
             auto data = object->getSaveString(editor->m_editorLayer);
+
+            object->setPosition(originalPosition);
 
             if (!data.empty()) {
                 serializedObjects.push_back(std::move(data));
@@ -247,6 +300,10 @@ protected:
             names
         );
 
+        g_brushSetNames = names;
+        g_brushSelectedSet = static_cast<int>(index);
+        loadSelectedBrushSet();
+
         m_status->setString(
             fmt::format("SAVED: {}", name).c_str()
         );
@@ -285,6 +342,7 @@ protected:
                 "No brush sets saved yet.",
                 "OK"
             )->show();
+
             return;
         }
 
@@ -310,23 +368,155 @@ protected:
         )->show();
     }
 
+    void updateSetLabel(CCLabelBMFont* label) {
+        loadBrushSetNames();
+
+        if (!label) return;
+
+        if (g_brushSelectedSet < 0 ||
+            g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
+            label->setString("NO SET SELECTED");
+            return;
+        }
+
+        label->setString(g_brushSetNames[g_brushSelectedSet].c_str());
+    }
+
     bool init() {
-        if (!Popup::init(300.f, 190.f)) return false;
+        if (!Popup::init(340.f, 230.f)) return false;
 
         setTitle("OBJECT BRUSH");
 
-        addActionButton("SAVE SET", 85.f, [this]() {
+        addActionButton("SAVE SET", 95.f, [this]() {
             promptSaveSet();
         });
 
-        addActionButton("SAVED SETS", 215.f, [this]() {
+        addActionButton("SAVED SETS", 245.f, [this]() {
             showSets();
         });
 
-        m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
-        m_status->setScale(0.28f);
-        m_status->setPosition({150.f, 38.f});
+        auto setTitle = CCLabelBMFont::create("BRUSH SET", "bigFont.fnt");
+        setTitle->setScale(0.27f);
+        setTitle->setPosition({170.f, 145.f});
+        m_mainLayer->addChild(setTitle);
+
+        auto setLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        setLabel->setScale(0.34f);
+        setLabel->setPosition({170.f, 119.f});
+        m_mainLayer->addChild(setLabel);
+        updateSetLabel(setLabel);
+
+        auto makeSmallButton = [this](
+            const char* text,
+            float x,
+            float y,
+            std::function<void()> callback
+        ) {
+            auto menu = CCMenu::create();
+            menu->setPosition({x, y});
+
+            auto sprite = ButtonSprite::create(
+                text, 48, 0, 0.30f, false,
+                "bigFont.fnt", "GJ_button_01.png", 0.f
+            );
+
+            auto item = CCMenuItemExt::createSpriteExtra(
+                sprite,
+                [callback](CCMenuItemSpriteExtra*) {
+                    callback();
+                }
+            );
+
+            menu->addChild(item);
+            m_mainLayer->addChild(menu);
+        };
+
+        makeSmallButton("PREV", 75.f, 85.f, [this, setLabel]() {
+            loadBrushSetNames();
+
+            if (g_brushSetNames.empty()) return;
+
+            g_brushSelectedSet =
+                (g_brushSelectedSet - 1 +
+                 static_cast<int>(g_brushSetNames.size())) %
+                static_cast<int>(g_brushSetNames.size());
+
+            loadSelectedBrushSet();
+            updateSetLabel(setLabel);
+        });
+
+        makeSmallButton("NEXT", 265.f, 85.f, [this, setLabel]() {
+            loadBrushSetNames();
+
+            if (g_brushSetNames.empty()) return;
+
+            g_brushSelectedSet =
+                (g_brushSelectedSet + 1) %
+                static_cast<int>(g_brushSetNames.size());
+
+            loadSelectedBrushSet();
+            updateSetLabel(setLabel);
+        });
+
+        auto modeLabel = CCLabelBMFont::create(
+            g_brushRandomMode ? "RANDOM" : "SEQUENTIAL",
+            "bigFont.fnt"
+        );
+
+        modeLabel->setScale(0.30f);
+        modeLabel->setPosition({170.f, 85.f});
+        m_mainLayer->addChild(modeLabel);
+
+        makeSmallButton("MODE", 170.f, 55.f, [modeLabel]() {
+            g_brushRandomMode = !g_brushRandomMode;
+
+            modeLabel->setString(
+                g_brushRandomMode ? "RANDOM" : "SEQUENTIAL"
+            );
+        });
+
+        m_status = CCLabelBMFont::create(
+            g_brushActive ? "BRUSH ACTIVE" : "READY",
+            "bigFont.fnt"
+        );
+
+        m_status->setScale(0.25f);
+        m_status->setPosition({95.f, 28.f});
         m_mainLayer->addChild(m_status);
+
+        auto applyMenu = CCMenu::create();
+        applyMenu->setPosition({250.f, 28.f});
+
+        auto applySprite = ButtonSprite::create(
+            g_brushActive ? "STOP" : "APPLY",
+            58, 0, 0.34f, false,
+            "bigFont.fnt", "GJ_button_01.png", 0.f
+        );
+
+        auto applyButton = CCMenuItemExt::createSpriteExtra(
+            applySprite,
+            [this](CCMenuItemSpriteExtra*) {
+                if (g_brushActive) {
+                    g_brushActive = false;
+                    m_status->setString("BRUSH STOPPED");
+                    this->onClose(nullptr);
+                    return;
+                }
+
+                if (!loadSelectedBrushSet()) {
+                    m_status->setString("SAVE OR SELECT A SET");
+                    return;
+                }
+
+                g_brushActive = true;
+                g_brushSequentialIndex = 0;
+                m_status->setString("BRUSH ACTIVE");
+                this->onClose(nullptr);
+            }
+        );
+
+        applyMenu->addChild(applyButton);
+        m_mainLayer->addChild(applyMenu);
 
         return true;
     }
@@ -1027,8 +1217,151 @@ public:
 };
 
 class $modify(ArtStudioEditorUI, EditorUI) {
+    int m_brushTouchID = -1;
+    int m_brushLastCellX = 0;
+    int m_brushLastCellY = 0;
+    bool m_brushHasLastCell = false;
+
+    void stampBrushCell(cocos2d::CCPoint snappedPosition) {
+        if (!g_brushActive || g_brushSetData.empty()) return;
+
+        size_t selected = 0;
+
+        if (g_brushRandomMode) {
+            std::uniform_int_distribution<size_t> pick(
+                0, g_brushSetData.size() - 1
+            );
+
+            selected = pick(g_brushRandom);
+        }
+        else {
+            selected = g_brushSequentialIndex % g_brushSetData.size();
+            g_brushSequentialIndex++;
+        }
+
+        // pasteObjects uses the same world-space touch point as the editor.
+        auto editor = static_cast<EditorUI*>(this);
+
+        editor->m_lastTouchPoint =
+            m_editorLayer->m_objectLayer->convertToWorldSpace(snappedPosition);
+
+        // Native editor paste creates real level objects and registers undo.
+        auto objectData = g_brushSetData[selected] + ";";
+
+        editor->pasteObjects(gd::string(objectData), false, false);
+
+        if (m_editorLayer) {
+            m_editorLayer->m_buildStats.noteAction();
+        }
+    }
+
+    void paintAtTouch(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) {
+        if (!m_editorLayer || !m_editorLayer->m_objectLayer ||
+            !m_editorLayer->m_drawGridLayer) return;
+
+        auto worldPoint = this->getTouchPoint(touch, event);
+
+        auto objectPoint =
+            m_editorLayer->m_objectLayer->convertToNodeSpace(worldPoint);
+
+        auto snapped = this->getGridSnappedPos(objectPoint);
+
+        float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
+        if (gridSize <= 0.f) return;
+
+        int cellX = static_cast<int>(
+            std::lround((snapped.x - gridSize * 0.5f) / gridSize)
+        );
+
+        int cellY = static_cast<int>(
+            std::lround((snapped.y - gridSize * 0.5f) / gridSize)
+        );
+
+        if (!m_brushHasLastCell) {
+            stampBrushCell(snapped);
+
+            m_brushLastCellX = cellX;
+            m_brushLastCellY = cellY;
+            m_brushHasLastCell = true;
+            return;
+        }
+
+        // Fill all cells crossed by a fast finger movement.
+        int x0 = m_brushLastCellX;
+        int y0 = m_brushLastCellY;
+        int x1 = cellX;
+        int y1 = cellY;
+
+        int dx = std::abs(x1 - x0);
+        int sx = x0 < x1 ? 1 : -1;
+        int dy = -std::abs(y1 - y0);
+        int sy = y0 < y1 ? 1 : -1;
+        int error = dx + dy;
+
+        while (x0 != x1 || y0 != y1) {
+            int twiceError = 2 * error;
+
+            if (twiceError >= dy) {
+                error += dy;
+                x0 += sx;
+            }
+
+            if (twiceError <= dx) {
+                error += dx;
+                y0 += sy;
+            }
+
+            auto cellPosition = ccp(
+                (static_cast<float>(x0) + 0.5f) * gridSize,
+                (static_cast<float>(y0) + 0.5f) * gridSize
+            );
+
+            stampBrushCell(this->getGridSnappedPos(cellPosition));
+        }
+
+        m_brushLastCellX = cellX;
+        m_brushLastCellY = cellY;
+    }
+
+    bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) {
+        if (!g_brushActive) {
+            return EditorUI::ccTouchBegan(touch, event);
+        }
+
+        if (m_brushTouchID != -1) return true;
+
+        m_brushTouchID = touch->getID();
+        m_brushHasLastCell = false;
+
+        paintAtTouch(touch, event);
+        return true;
+    }
+
+    void ccTouchMoved(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) {
+        if (!g_brushActive || touch->getID() != m_brushTouchID) {
+            EditorUI::ccTouchMoved(touch, event);
+            return;
+        }
+
+        paintAtTouch(touch, event);
+    }
+
+    void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) {
+        if (!g_brushActive || touch->getID() != m_brushTouchID) {
+            EditorUI::ccTouchEnded(touch, event);
+            return;
+        }
+
+        m_brushTouchID = -1;
+        m_brushHasLastCell = false;
+    }
+
     bool init(LevelEditorLayer* editorLayer) {
         if (!EditorUI::init(editorLayer)) return false;
+
+        g_brushActive = false;
+        m_brushTouchID = -1;
+        m_brushHasLastCell = false;
 
         auto buildMode = alpha::editor_tabs::getMode(
             alpha::editor_tabs::Build
