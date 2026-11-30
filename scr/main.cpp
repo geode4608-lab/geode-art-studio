@@ -1,3 +1,4 @@
+
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
@@ -41,6 +42,18 @@ static bool g_brushRandomMode = false;
 static bool g_brushActive = false;
 static size_t g_brushSequentialIndex = 0;
 static std::mt19937 g_brushRandom{std::random_device{}()};
+
+static CCSprite* g_brushButtonBackground = nullptr;
+
+static void updateBrushButtonVisual() {
+    if (!g_brushButtonBackground) return;
+
+    g_brushButtonBackground->setColor(
+        g_brushActive
+            ? ccc3(75, 75, 75)
+            : ccc3(155, 220, 255)
+    );
+}
 
 static void loadBrushSetNames() {
     g_brushSetNames = Mod::get()->getSavedValue<std::vector<std::string>>(
@@ -138,39 +151,6 @@ static std::string normalizeBrushObject(std::string const& source) {
     return result;
 }
 
-// Подставляет координаты конкретной клетки в сохранённый объект.
-static std::string brushObjectAt(
-    std::string const& source,
-    float x,
-    float y
-) {
-    std::vector<std::string> parts;
-    std::stringstream stream(source);
-    std::string part;
-
-    while (std::getline(stream, part, ',')) {
-        parts.push_back(part);
-    }
-
-    for (size_t i = 0; i + 1 < parts.size(); i += 2) {
-        if (parts[i] == "2") {
-            parts[i + 1] = fmt::format("{:.3f}", x);
-        }
-        else if (parts[i] == "3") {
-            parts[i + 1] = fmt::format("{:.3f}", y);
-        }
-    }
-
-    std::string result;
-
-    for (size_t i = 0; i < parts.size(); ++i) {
-        if (i > 0) result += ",";
-        result += parts[i];
-    }
-
-    return result;
-}
-
 class BrushSetNamePopup : public geode::Popup {
 protected:
     geode::TextInput* m_input = nullptr;
@@ -178,6 +158,7 @@ protected:
 
     bool init() {
         if (!Popup::init(280.f, 150.f)) return false;
+
         setTitle("SAVE BRUSH SET");
 
         m_input = geode::TextInput::create(220.f, "SET NAME");
@@ -212,6 +193,7 @@ protected:
 
         menu->addChild(button);
         m_mainLayer->addChild(menu);
+
         return true;
     }
 
@@ -242,7 +224,8 @@ protected:
 
         if (!editor) return objects;
 
-        if (editor->m_selectedObjects && editor->m_selectedObjects->count() > 0) {
+        if (editor->m_selectedObjects &&
+            editor->m_selectedObjects->count() > 0) {
             for (int i = 0; i < editor->m_selectedObjects->count(); i++) {
                 auto object = static_cast<GameObject*>(
                     editor->m_selectedObjects->objectAtIndex(i)
@@ -642,7 +625,6 @@ protected:
 
         if (editor->m_selectedObjects &&
             editor->m_selectedObjects->count() > 0) {
-
             for (int i = 0; i < editor->m_selectedObjects->count(); i++) {
                 auto object = static_cast<GameObject*>(
                     editor->m_selectedObjects->objectAtIndex(i)
@@ -1077,6 +1059,7 @@ protected:
 
     bool init() {
         if (!Popup::init(460.f, 300.f)) return false;
+
         setTitle("OBJECT SETTINGS");
 
         addRangeSlider(
@@ -1118,6 +1101,7 @@ protected:
         );
 
         addLabel("COLOR 1", 52.f, 164.f);
+
         addButton("PICK", 120.f, 164.f, [this]() {
             openColorPicker(false);
         }, 0.21f);
@@ -1129,6 +1113,7 @@ protected:
         m_mainLayer->addChild(m_color1Preview);
 
         addLabel("COLOR 2", 252.f, 164.f);
+
         addButton("PICK", 320.f, 164.f, [this]() {
             openColorPicker(true);
         }, 0.21f);
@@ -1241,42 +1226,63 @@ public:
 class $modify(ArtStudioEditorUI, EditorUI) {
     struct Fields {
         int m_brushTouchID = -1;
-
         int m_brushLastCellX = 0;
         int m_brushLastCellY = 0;
-
         bool m_brushHasLastCell = false;
-
-        std::vector<cocos2d::CCPoint> m_brushStroke;
     };
 
-    void resetBrushStroke() {
-        m_fields->m_brushStroke.clear();
-        m_fields->m_brushHasLastCell = false;
+    void stampBrushCell(cocos2d::CCPoint snappedPosition) {
+        if (!g_brushActive || g_brushSetData.empty()) return;
+        if (!m_editorLayer || !m_editorLayer->m_objectLayer) return;
+
+        size_t selected = 0;
+
+        if (g_brushRandomMode) {
+            std::uniform_int_distribution<size_t> pick(
+                0, g_brushSetData.size() - 1
+            );
+
+            selected = pick(g_brushRandom);
+        }
+        else {
+            selected = g_brushSequentialIndex % g_brushSetData.size();
+            g_brushSequentialIndex++;
+        }
+
+        // Обновляем точку касания в мировых координатах редактора.
+        this->m_lastTouchPoint =
+            m_editorLayer->m_objectLayer->convertToWorldSpace(
+                snappedPosition
+            );
+
+        auto objectData = g_brushSetData[selected] + ";";
+
+        this->pasteObjects(objectData, false, false);
     }
 
-    void addBrushCell(int x, int y, float gridSize) {
-        if (gridSize <= 0.f) return;
-
-        if (m_fields->m_brushHasLastCell &&
-            m_fields->m_brushLastCellX == x &&
-            m_fields->m_brushLastCellY == y) {
+    void paintAtTouch(
+        cocos2d::CCTouch* touch,
+        cocos2d::CCEvent* event
+    ) {
+        if (!m_editorLayer ||
+            !m_editorLayer->m_objectLayer ||
+            !m_editorLayer->m_drawGridLayer) {
             return;
         }
 
-        m_fields->m_brushLastCellX = x;
-        m_fields->m_brushLastCellY = y;
-        m_fields->m_brushHasLastCell = true;
-
-        auto position = cocos2d::CCPoint(
-            (static_cast<float>(x) + 0.5f) * gridSize,
-            (static_cast<float>(y) + 0.5f) * gridSize
+        // Используем преобразование координат, аналогичное Allium.
+        auto glPoint = CCDirector::get()->convertToGL(
+            touch->getLocationInView()
         );
 
-        m_fields->m_brushStroke.push_back(position);
-    }
+        auto editorWorld = this->convertToWorldSpace(glPoint);
 
-    void collectBrushPoint(cocos2d::CCPoint snapped, float gridSize) {
+        auto objectPoint =
+            m_editorLayer->m_objectLayer->convertToNodeSpace(editorWorld);
+
+        auto snapped = this->getGridSnappedPos(objectPoint);
+
+        float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
         if (gridSize <= 0.f) return;
 
         int cellX = static_cast<int>(
@@ -1288,22 +1294,23 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         );
 
         if (!m_fields->m_brushHasLastCell) {
-            addBrushCell(cellX, cellY, gridSize);
+            stampBrushCell(snapped);
+
+            m_fields->m_brushLastCellX = cellX;
+            m_fields->m_brushLastCellY = cellY;
+            m_fields->m_brushHasLastCell = true;
             return;
         }
 
         int x0 = m_fields->m_brushLastCellX;
         int y0 = m_fields->m_brushLastCellY;
-
         int x1 = cellX;
         int y1 = cellY;
 
         int dx = std::abs(x1 - x0);
         int sx = x0 < x1 ? 1 : -1;
-
         int dy = -std::abs(y1 - y0);
         int sy = y0 < y1 ? 1 : -1;
-
         int error = dx + dy;
 
         while (x0 != x1 || y0 != y1) {
@@ -1319,85 +1326,16 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 y0 += sy;
             }
 
-            addBrushCell(x0, y0, gridSize);
-        }
-    }
-
-    void finishBrushStroke() {
-        if (m_fields->m_brushStroke.empty() ||
-            g_brushSetData.empty() ||
-            !m_editorLayer) {
-            resetBrushStroke();
-            return;
-        }
-
-        std::string pasteData;
-
-        for (auto const& position : m_fields->m_brushStroke) {
-            size_t selected = 0;
-
-            if (g_brushRandomMode) {
-                std::uniform_int_distribution<size_t> pick(
-                    0,
-                    g_brushSetData.size() - 1
-                );
-
-                selected = pick(g_brushRandom);
-            }
-            else {
-                selected =
-                    g_brushSequentialIndex % g_brushSetData.size();
-
-                g_brushSequentialIndex++;
-            }
-
-            auto objectData = brushObjectAt(
-                g_brushSetData[selected],
-                position.x,
-                position.y
+            auto cellPosition = ccp(
+                (static_cast<float>(x0) + 0.5f) * gridSize,
+                (static_cast<float>(y0) + 0.5f) * gridSize
             );
 
-            if (objectData.empty()) continue;
-
-            if (!pasteData.empty()) {
-                pasteData += ";";
-            }
-
-            pasteData += objectData;
+            stampBrushCell(this->getGridSnappedPos(cellPosition));
         }
 
-        if (!pasteData.empty()) {
-            pasteData += ";";
-
-            // Одна вставка на весь штрих — одна группа для Undo.
-            this->pasteObjects(pasteData, false, false);
-        }
-
-        resetBrushStroke();
-    }
-
-    void paintAtTouch(
-        cocos2d::CCTouch* touch,
-        cocos2d::CCEvent* event
-    ) {
-        if (!m_editorLayer ||
-            !m_editorLayer->m_objectLayer ||
-            !m_editorLayer->m_drawGridLayer) {
-            return;
-        }
-
-        auto worldPoint = this->getTouchPoint(touch, event);
-
-        auto objectPoint =
-            m_editorLayer->m_objectLayer->convertToNodeSpace(worldPoint);
-
-        auto snapped = this->getGridSnappedPos(objectPoint);
-
-        float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
-
-        if (gridSize <= 0.f) return;
-
-        collectBrushPoint(snapped, gridSize);
+        m_fields->m_brushLastCellX = cellX;
+        m_fields->m_brushLastCellY = cellY;
     }
 
     bool ccTouchBegan(
@@ -1408,16 +1346,12 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             return EditorUI::ccTouchBegan(touch, event);
         }
 
-        if (m_fields->m_brushTouchID != -1) {
-            return true;
-        }
+        if (m_fields->m_brushTouchID != -1) return true;
 
         m_fields->m_brushTouchID = touch->getID();
-
-        resetBrushStroke();
+        m_fields->m_brushHasLastCell = false;
 
         paintAtTouch(touch, event);
-
         return true;
     }
 
@@ -1444,33 +1378,18 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             return;
         }
 
-        // Учитываем последнюю позицию пальца перед завершением штриха.
-        paintAtTouch(touch, event);
-
         m_fields->m_brushTouchID = -1;
-
-        finishBrushStroke();
-    }
-
-    void ccTouchCancelled(
-        cocos2d::CCTouch* touch,
-        cocos2d::CCEvent* event
-    ) {
-        if (touch->getID() == m_fields->m_brushTouchID) {
-            m_fields->m_brushTouchID = -1;
-            resetBrushStroke();
-        }
-
-        EditorUI::ccTouchCancelled(touch, event);
+        m_fields->m_brushHasLastCell = false;
     }
 
     bool init(LevelEditorLayer* editorLayer) {
         if (!EditorUI::init(editorLayer)) return false;
 
         g_brushActive = false;
+        g_brushButtonBackground = nullptr;
 
         m_fields->m_brushTouchID = -1;
-        resetBrushStroke();
+        m_fields->m_brushHasLastCell = false;
 
         auto buildMode = alpha::editor_tabs::getMode(
             alpha::editor_tabs::Build
@@ -1511,6 +1430,10 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 ccp(0.f, 0.f)
             );
 
+            if (std::string(buttonID) == "allium-plus-object-brush") {
+                g_brushButtonBackground = background;
+            }
+
             auto button = CCMenuItemExt::createSpriteExtra(
                 background,
                 [callback](CCMenuItemSpriteExtra* sender) {
@@ -1522,7 +1445,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             buttons.push_back(button);
         };
 
-        // OBJECT SETTINGS
         addToolButton(
             "alk.allium/SettingIcon.png",
             "allium-plus-object-settings",
@@ -1533,7 +1455,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             }
         );
 
-        // BRUSH ON / OFF
         addToolButton(
             "alk.allium/BrushIcon.png",
             "allium-plus-object-brush",
@@ -1543,7 +1464,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                         if (auto popup = ObjectBrushPopup::create()) {
                             popup->show();
                         }
-
                         return;
                     }
 
@@ -1553,10 +1473,11 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 else {
                     g_brushActive = false;
                 }
+
+                updateBrushButtonVisual();
             }
         );
 
-        // BRUSH SETTINGS
         addToolButton(
             "alk.allium/SettingIcon.png",
             "allium-plus-brush-settings",
@@ -1585,8 +1506,9 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             100
         );
 
-        log::info("Allium Plus compact toolbar initialized!");
+        updateBrushButtonVisual();
 
+        log::info("Allium Plus compact toolbar initialized!");
         return true;
     }
 };
