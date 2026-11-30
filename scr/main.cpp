@@ -16,6 +16,7 @@ using namespace geode::prelude;
 struct ArtStudioSettings {
     float rotation = 30.f;
     float scale = 30.f;
+    float hue = 30.f;
     float saturation = 20.f;
     float brightness = 20.f;
     float opacity = 20.f;
@@ -25,6 +26,7 @@ struct ArtStudioSettings {
 
     bool useDetail = false;
     bool positionMode = false;
+    bool useGradient = true;
 };
 
 static ArtStudioSettings g_settings;
@@ -206,10 +208,15 @@ protected:
 
     ccColor3B adjustColor(
         ccColor3B color,
+        float hueOffset,
         float saturationFactor,
         float brightnessFactor
     ) {
         auto hsv = rgbToHSV(color);
+
+        hsv.h += hueOffset;
+        while (hsv.h < 0.f) hsv.h += 360.f;
+        while (hsv.h >= 360.f) hsv.h -= 360.f;
 
         hsv.s = std::clamp(hsv.s * saturationFactor, 0.f, 1.f);
         hsv.v = std::clamp(hsv.v * brightnessFactor, 0.f, 1.f);
@@ -250,9 +257,6 @@ protected:
         };
     }
 
-    // Не используем colorForMode() и updateObjectEditorColor().
-    // Они были добавлены в последней версии и являются подозрительным
-    // местом появления вылета.
     void setObjectHSV(
         GJSpriteColor* data,
         ccColor3B targetColor
@@ -328,11 +332,9 @@ protected:
             1.f
         );
 
-        // Синхронизация HSV и сохранение активных цветов.
         object->updateHSVState();
         object->saveActiveColors();
 
-        // Используем явный цвет, как в прежних версиях проекта.
         if (g_settings.useDetail) {
             object->updateSecondaryColor(color);
         }
@@ -362,7 +364,7 @@ protected:
             return;
         }
 
-        if (g_settings.positionMode) {
+        if (g_settings.useGradient && g_settings.positionMode) {
             std::stable_sort(
                 objects.begin(),
                 objects.end(),
@@ -379,6 +381,10 @@ protected:
         std::uniform_real_distribution<float> scaleDist(
             (100.f - g_settings.scale) / 100.f,
             (100.f + g_settings.scale) / 100.f
+        );
+
+        std::uniform_real_distribution<float> hueDist(
+            -g_settings.hue, g_settings.hue
         );
 
         std::uniform_real_distribution<float> saturationDist(
@@ -419,14 +425,17 @@ protected:
                 ? 0.f
                 : static_cast<float>(i) / (total - 1);
 
-            auto gradientColor = interpolateColor(
-                g_settings.color1,
-                g_settings.color2,
-                t
-            );
+            auto baseColor = g_settings.useGradient
+                ? interpolateColor(g_settings.color1, g_settings.color2, t)
+                : ccColor3B{
+                    g_settings.color1.r,
+                    g_settings.color1.g,
+                    g_settings.color1.b
+                };
 
             auto finalColor = adjustColor(
-                gradientColor,
+                baseColor,
+                hueDist(m_random),
                 saturationDist(m_random),
                 brightnessDist(m_random)
             );
@@ -443,19 +452,19 @@ protected:
         );
 
         log::info(
-            "Geode Art Studio: gradient applied to {} objects",
+            "Geode Art Studio: applied settings to {} objects",
             applied
         );
     }
 
     bool init() {
-        if (!Popup::init(320.f, 290.f)) return false;
+        if (!Popup::init(320.f, 320.f)) return false;
         setTitle("GEODE ART STUDIO");
 
         addRangeRow(
             "ROTATION",
             &g_settings.rotation,
-            180.f, 5.f, 244.f,
+            180.f, 5.f, 269.f,
             [](float v) {
                 return fmt::format("-{:.0f}/+{:.0f}", v, v);
             }
@@ -464,7 +473,7 @@ protected:
         addRangeRow(
             "SCALE",
             &g_settings.scale,
-            90.f, 5.f, 222.f,
+            90.f, 5.f, 247.f,
             [](float v) {
                 return fmt::format(
                     "{:.0f}%/{:.0f}%",
@@ -475,9 +484,18 @@ protected:
         );
 
         addRangeRow(
+            "HUE",
+            &g_settings.hue,
+            180.f, 5.f, 225.f,
+            [](float v) {
+                return fmt::format("-{:.0f}/+{:.0f}°", v, v);
+            }
+        );
+
+        addRangeRow(
             "SATURATION",
             &g_settings.saturation,
-            100.f, 5.f, 200.f,
+            100.f, 5.f, 203.f,
             [](float v) {
                 return fmt::format("-{:.0f}/+{:.0f}%", v, v);
             }
@@ -486,7 +504,7 @@ protected:
         addRangeRow(
             "BRIGHTNESS",
             &g_settings.brightness,
-            100.f, 5.f, 178.f,
+            100.f, 5.f, 181.f,
             [](float v) {
                 return fmt::format("-{:.0f}/+{:.0f}%", v, v);
             }
@@ -495,77 +513,94 @@ protected:
         addRangeRow(
             "OPACITY",
             &g_settings.opacity,
-            100.f, 5.f, 156.f,
+            100.f, 5.f, 159.f,
             [](float v) {
                 return fmt::format("-{:.0f}/+{:.0f}%", v, v);
             }
         );
 
-        addLabel("COLOR 1", 53.f, 127.f);
+        addLabel("COLOR 1", 53.f, 135.f);
 
-        addButton("PICK", 145.f, 127.f, [this]() {
+        addButton("PICK", 145.f, 135.f, [this]() {
             openColorPicker(false);
         }, 0.28f);
 
         m_color1Preview = CCLayerColor::create(
             g_settings.color1, 25.f, 16.f
         );
-        m_color1Preview->setPosition({190.f, 119.f});
+        m_color1Preview->setPosition({190.f, 127.f});
         m_mainLayer->addChild(m_color1Preview);
 
-        addLabel("COLOR 2", 53.f, 104.f);
+        addLabel("COLOR 2", 53.f, 112.f);
 
-        addButton("PICK", 145.f, 104.f, [this]() {
+        addButton("PICK", 145.f, 112.f, [this]() {
             openColorPicker(true);
         }, 0.28f);
 
         m_color2Preview = CCLayerColor::create(
             g_settings.color2, 25.f, 16.f
         );
-        m_color2Preview->setPosition({190.f, 96.f});
+        m_color2Preview->setPosition({190.f, 104.f});
         m_mainLayer->addChild(m_color2Preview);
 
-        addLabel("TARGET", 75.f, 76.f);
+        addLabel("TARGET", 75.f, 87.f);
 
         auto targetState = CCLabelBMFont::create(
             g_settings.useDetail ? "DETAIL" : "BASE",
             "bigFont.fnt"
         );
         targetState->setScale(0.34f);
-        targetState->setPosition({125.f, 76.f});
+        targetState->setPosition({125.f, 87.f});
         m_mainLayer->addChild(targetState);
 
-        addButton("SWITCH", 185.f, 76.f, [targetState]() {
+        addButton("SWITCH", 185.f, 87.f, [targetState]() {
             g_settings.useDetail = !g_settings.useDetail;
             targetState->setString(
                 g_settings.useDetail ? "DETAIL" : "BASE"
             );
         }, 0.27f);
 
-        addLabel("GRADIENT", 65.f, 53.f);
+        addLabel("DISTRIBUTION", 65.f, 64.f);
 
         auto modeState = CCLabelBMFont::create(
             g_settings.positionMode ? "POSITION" : "ORDER",
             "bigFont.fnt"
         );
         modeState->setScale(0.34f);
-        modeState->setPosition({135.f, 53.f});
+        modeState->setPosition({135.f, 64.f});
         m_mainLayer->addChild(modeState);
 
-        addButton("SWITCH", 215.f, 53.f, [modeState]() {
+        addButton("SWITCH", 215.f, 64.f, [modeState]() {
             g_settings.positionMode = !g_settings.positionMode;
             modeState->setString(
                 g_settings.positionMode ? "POSITION" : "ORDER"
             );
         }, 0.27f);
 
+        addLabel("GRADIENT", 65.f, 42.f);
+
+        auto gradientCheck = CCLabelBMFont::create(
+            g_settings.useGradient ? "[x]" : "[ ]",
+            "bigFont.fnt"
+        );
+        gradientCheck->setScale(0.38f);
+        gradientCheck->setPosition({145.f, 42.f});
+        m_mainLayer->addChild(gradientCheck);
+
+        addButton("TOGGLE", 215.f, 42.f, [gradientCheck]() {
+            g_settings.useGradient = !g_settings.useGradient;
+            gradientCheck->setString(
+                g_settings.useGradient ? "[x]" : "[ ]"
+            );
+        }, 0.25f);
+
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
         m_status->setScale(0.30f);
-        m_status->setPosition({105.f, 28.f});
+        m_status->setPosition({105.f, 8.f});
         m_mainLayer->addChild(m_status);
 
         auto menu = CCMenu::create();
-        menu->setPosition({230.f, 25.f});
+        menu->setPosition({230.f, 8.f});
 
         auto sprite = ButtonSprite::create(
             "APPLY", 65, 0, 0.42f, false,
