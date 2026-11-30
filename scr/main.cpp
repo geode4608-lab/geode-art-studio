@@ -1039,19 +1039,51 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             return true;
         }
 
-        auto tabNode = alpha::editor_tabs::EditorTab::create();
-        if (!tabNode) return true;
+        // Allium-style compact toolbar.
+        std::vector<geode::Ref<CCNode>> buttons;
 
-        auto menu = CCMenu::create();
-        menu->setPosition({0.f, 0.f});
+        auto addToolButton = [&buttons](
+            char const* iconName,
+            char const* buttonID,
+            std::function<void(CCMenuItemSpriteExtra*)> callback
+        ) {
+            auto background = CCSprite::create(
+                "alk.allium/NeutralButton.png"
+            );
 
-        auto settingsSprite = ButtonSprite::create(
-            "SET", 48, 0, 0.48f, false,
-            "bigFont.fnt", "GJ_button_02.png", 0.f
-        );
+            auto icon = CCSprite::createWithSpriteFrameName(iconName);
 
-        auto settingsButton = CCMenuItemExt::createSpriteExtra(
-            settingsSprite,
+            if (!background || !icon) {
+                log::warn(
+                    "Allium Plus: failed to load toolbar sprite '{}'",
+                    iconName
+                );
+                return;
+            }
+
+            background->setColor(ccc3(155, 220, 255));
+            icon->setScale(0.82f);
+
+            background->addChildAtPosition(
+                icon,
+                Anchor::Center,
+                ccp(0.f, 0.f)
+            );
+
+            auto button = CCMenuItemExt::createSpriteExtra(
+                background,
+                [callback](CCMenuItemSpriteExtra* sender) {
+                    callback(sender);
+                }
+            );
+
+            button->setID(buttonID);
+            buttons.push_back(button);
+        };
+
+        addToolButton(
+            "alk.allium/SettingIcon.png",
+            "allium-plus-object-settings",
             [](CCMenuItemSpriteExtra*) {
                 if (auto popup = ArtStudioPopup::create()) {
                     popup->show();
@@ -1059,16 +1091,9 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             }
         );
 
-        settingsButton->setPosition({-30.f, 0.f});
-        menu->addChild(settingsButton);
-
-        auto brushSprite = ButtonSprite::create(
-            "BR", 48, 0, 0.48f, false,
-            "bigFont.fnt", "GJ_button_02.png", 0.f
-        );
-
-        auto brushButton = CCMenuItemExt::createSpriteExtra(
-            brushSprite,
+        addToolButton(
+            "alk.allium/BrushIcon.png",
+            "allium-plus-object-brush",
             [](CCMenuItemSpriteExtra*) {
                 if (auto popup = ObjectBrushPopup::create()) {
                     popup->show();
@@ -1076,10 +1101,14 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             }
         );
 
-        brushButton->setPosition({30.f, 0.f});
-        menu->addChild(brushButton);
+        auto tabNode = alpha::editor_tabs::EditorTab::create(buttons);
 
-        tabNode->addChild(menu);
+        if (!tabNode) {
+            log::warn("Allium Plus: failed to create toolbar tab");
+            return true;
+        }
+
+        tabNode->setID("allium-plus-tab-bar");
 
         auto icon = geode::Label::create("AP", "bigFont.fnt");
 
@@ -1090,7 +1119,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             100
         );
 
-        log::info("Allium Plus tab initialized!");
+        log::info("Allium Plus compact toolbar initialized!");
         return true;
     }
 };
