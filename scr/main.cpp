@@ -2,6 +2,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
+#include <Geode/ui/SliderNode.hpp>
 #include <alphalaneous.editortab_api/API.hpp>
 
 #include <random>
@@ -99,14 +100,18 @@ protected:
         m_mainLayer->addChild(menu);
     }
 
-    void addRangeRow(
-        const char* name, float* value, float maximum, float step,
-        float y, std::function<std::string(float)> formatter
+    void addRangeSlider(
+        const char* name,
+        float* value,
+        float maximum,
+        float step,
+        float y,
+        std::function<std::string(float)> formatter
     ) {
         auto label = CCLabelBMFont::create("", "bigFont.fnt");
-        label->setScale(0.29f);
+        label->setScale(0.27f);
         label->setAnchorPoint({0.f, 0.5f});
-        label->setPosition({18.f, y});
+        label->setPosition({17.f, y});
         m_mainLayer->addChild(label);
 
         auto update = [label, value, name, formatter]() {
@@ -115,16 +120,24 @@ protected:
             );
         };
 
-        addButton("-", 235.f, y, [value, step, update]() {
-            *value = std::max(0.f, *value - step);
-            update();
-        }, 0.48f);
+        auto slider = geode::SliderNode::create(
+            [value, update](geode::SliderNode*, float newValue) {
+                *value = newValue;
+                update();
+            }
+        );
 
-        addButton("+", 280.f, y, [value, maximum, step, update]() {
-            *value = std::min(maximum, *value + step);
-            update();
-        }, 0.48f);
+        if (!slider) return;
 
+        slider->setMin(0.f);
+        slider->setMax(maximum);
+        slider->setSnapStep(step);
+        slider->setContentSize({132.f, 12.f});
+        slider->setPosition({205.f, y});
+        slider->setTouchPriority(kCCMenuHandlerPriority - 1);
+        m_mainLayer->addChild(slider);
+
+        slider->setValue(*value);
         update();
     }
 
@@ -199,10 +212,20 @@ protected:
     ) {
         t = std::clamp(t, 0.f, 1.f);
 
+        auto channel = [t](GLubyte a, GLubyte b) {
+            return static_cast<GLubyte>(std::clamp(
+                static_cast<int>(std::lround(
+                    static_cast<float>(a) +
+                    (static_cast<float>(b) - static_cast<float>(a)) * t
+                )),
+                0, 255
+            ));
+        };
+
         return {
-            static_cast<GLubyte>(first.r + (second.r - first.r) * t),
-            static_cast<GLubyte>(first.g + (second.g - first.g) * t),
-            static_cast<GLubyte>(first.b + (second.b - first.b) * t)
+            channel(first.r, second.r),
+            channel(first.g, second.g),
+            channel(first.b, second.b)
         };
     }
 
@@ -364,6 +387,22 @@ protected:
             return;
         }
 
+        // Remove duplicate pointers so each selected object receives one gradient step.
+        {
+            std::vector<GameObject*> uniqueObjects;
+            uniqueObjects.reserve(objects.size());
+
+            for (auto object : objects) {
+                if (object && std::find(
+                    uniqueObjects.begin(), uniqueObjects.end(), object
+                ) == uniqueObjects.end()) {
+                    uniqueObjects.push_back(object);
+                }
+            }
+
+            objects.swap(uniqueObjects);
+        }
+
         if (g_settings.useGradient && g_settings.positionMode) {
             std::stable_sort(
                 objects.begin(),
@@ -405,6 +444,19 @@ protected:
         int applied = 0;
         int total = static_cast<int>(objects.size());
 
+        float minX = 0.f;
+        float maxX = 0.f;
+
+        if (total > 0) {
+            minX = objects.front()->getPositionX();
+            maxX = minX;
+
+            for (auto object : objects) {
+                minX = std::min(minX, object->getPositionX());
+                maxX = std::max(maxX, object->getPositionX());
+            }
+        }
+
         for (int i = 0; i < total; i++) {
             auto object = objects[i];
             if (!object) continue;
@@ -423,7 +475,12 @@ protected:
 
             float t = total <= 1
                 ? 0.f
-                : static_cast<float>(i) / (total - 1);
+                : static_cast<float>(i) / static_cast<float>(total - 1);
+
+            if (g_settings.useGradient && g_settings.positionMode &&
+                maxX > minX) {
+                t = (object->getPositionX() - minX) / (maxX - minX);
+            }
 
             auto baseColor = g_settings.useGradient
                 ? interpolateColor(g_settings.color1, g_settings.color2, t)
@@ -458,22 +515,22 @@ protected:
     }
 
     bool init() {
-        if (!Popup::init(320.f, 320.f)) return false;
+        if (!Popup::init(340.f, 360.f)) return false;
         setTitle("GEODE ART STUDIO");
 
-        addRangeRow(
+        addRangeSlider(
             "ROTATION",
             &g_settings.rotation,
-            180.f, 5.f, 269.f,
+            180.f, 5.f, 315.f,
             [](float v) {
                 return fmt::format("-{:.0f}/+{:.0f}", v, v);
             }
         );
 
-        addRangeRow(
+        addRangeSlider(
             "SCALE",
             &g_settings.scale,
-            90.f, 5.f, 247.f,
+            90.f, 5.f, 290.f,
             [](float v) {
                 return fmt::format(
                     "{:.0f}%/{:.0f}%",
@@ -483,111 +540,111 @@ protected:
             }
         );
 
-        addRangeRow(
+        addRangeSlider(
             "HUE",
             &g_settings.hue,
-            180.f, 5.f, 225.f,
+            180.f, 5.f, 265.f,
             [](float v) {
                 return fmt::format("-{:.0f}/+{:.0f}°", v, v);
             }
         );
 
-        addRangeRow(
+        addRangeSlider(
             "SATURATION",
             &g_settings.saturation,
-            100.f, 5.f, 203.f,
+            100.f, 5.f, 240.f,
             [](float v) {
                 return fmt::format("-{:.0f}/+{:.0f}%", v, v);
             }
         );
 
-        addRangeRow(
+        addRangeSlider(
             "BRIGHTNESS",
             &g_settings.brightness,
-            100.f, 5.f, 181.f,
+            100.f, 5.f, 215.f,
             [](float v) {
                 return fmt::format("-{:.0f}/+{:.0f}%", v, v);
             }
         );
 
-        addRangeRow(
+        addRangeSlider(
             "OPACITY",
             &g_settings.opacity,
-            100.f, 5.f, 159.f,
+            100.f, 5.f, 190.f,
             [](float v) {
                 return fmt::format("-{:.0f}/+{:.0f}%", v, v);
             }
         );
 
-        addLabel("COLOR 1", 53.f, 135.f);
+        addLabel("COLOR 1", 53.f, 158.f);
 
-        addButton("PICK", 145.f, 135.f, [this]() {
+        addButton("PICK", 145.f, 158.f, [this]() {
             openColorPicker(false);
         }, 0.28f);
 
         m_color1Preview = CCLayerColor::create(
             g_settings.color1, 25.f, 16.f
         );
-        m_color1Preview->setPosition({190.f, 127.f});
+        m_color1Preview->setPosition({190.f, 150.f});
         m_mainLayer->addChild(m_color1Preview);
 
-        addLabel("COLOR 2", 53.f, 112.f);
+        addLabel("COLOR 2", 53.f, 134.f);
 
-        addButton("PICK", 145.f, 112.f, [this]() {
+        addButton("PICK", 145.f, 134.f, [this]() {
             openColorPicker(true);
         }, 0.28f);
 
         m_color2Preview = CCLayerColor::create(
             g_settings.color2, 25.f, 16.f
         );
-        m_color2Preview->setPosition({190.f, 104.f});
+        m_color2Preview->setPosition({190.f, 126.f});
         m_mainLayer->addChild(m_color2Preview);
 
-        addLabel("TARGET", 75.f, 87.f);
+        addLabel("TARGET", 75.f, 108.f);
 
         auto targetState = CCLabelBMFont::create(
             g_settings.useDetail ? "DETAIL" : "BASE",
             "bigFont.fnt"
         );
         targetState->setScale(0.34f);
-        targetState->setPosition({125.f, 87.f});
+        targetState->setPosition({125.f, 108.f});
         m_mainLayer->addChild(targetState);
 
-        addButton("SWITCH", 185.f, 87.f, [targetState]() {
+        addButton("SWITCH", 185.f, 108.f, [targetState]() {
             g_settings.useDetail = !g_settings.useDetail;
             targetState->setString(
                 g_settings.useDetail ? "DETAIL" : "BASE"
             );
         }, 0.27f);
 
-        addLabel("DISTRIBUTION", 65.f, 64.f);
+        addLabel("DISTRIBUTION", 65.f, 82.f);
 
         auto modeState = CCLabelBMFont::create(
             g_settings.positionMode ? "POSITION" : "ORDER",
             "bigFont.fnt"
         );
         modeState->setScale(0.34f);
-        modeState->setPosition({135.f, 64.f});
+        modeState->setPosition({135.f, 82.f});
         m_mainLayer->addChild(modeState);
 
-        addButton("SWITCH", 215.f, 64.f, [modeState]() {
+        addButton("SWITCH", 215.f, 82.f, [modeState]() {
             g_settings.positionMode = !g_settings.positionMode;
             modeState->setString(
                 g_settings.positionMode ? "POSITION" : "ORDER"
             );
         }, 0.27f);
 
-        addLabel("GRADIENT", 65.f, 42.f);
+        addLabel("GRADIENT", 65.f, 56.f);
 
         auto gradientCheck = CCLabelBMFont::create(
             g_settings.useGradient ? "[x]" : "[ ]",
             "bigFont.fnt"
         );
         gradientCheck->setScale(0.38f);
-        gradientCheck->setPosition({145.f, 42.f});
+        gradientCheck->setPosition({145.f, 56.f});
         m_mainLayer->addChild(gradientCheck);
 
-        addButton("TOGGLE", 215.f, 42.f, [gradientCheck]() {
+        addButton("TOGGLE", 215.f, 56.f, [gradientCheck]() {
             g_settings.useGradient = !g_settings.useGradient;
             gradientCheck->setString(
                 g_settings.useGradient ? "[x]" : "[ ]"
@@ -596,11 +653,11 @@ protected:
 
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
         m_status->setScale(0.30f);
-        m_status->setPosition({105.f, 8.f});
+        m_status->setPosition({105.f, 12.f});
         m_mainLayer->addChild(m_status);
 
         auto menu = CCMenu::create();
-        menu->setPosition({230.f, 8.f});
+        menu->setPosition({245.f, 12.f});
 
         auto sprite = ButtonSprite::create(
             "APPLY", 65, 0, 0.42f, false,
