@@ -1247,9 +1247,7 @@ protected:
         float x = c * (1.f - std::fabs(
             std::fmod(result.h / 60.f, 2.f) - 1.f
         ));
-        float m = result.v - c;
-
-        float r = 0.f;
+        float m = result.v - c;        float r = 0.f;
         float g = 0.f;
         float b = 0.f;
 
@@ -1745,6 +1743,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         int m_layoutLastCellX = 0;
         int m_layoutLastCellY = 0;
         bool m_layoutHasLastCell = false;
+        cocos2d::CCPoint m_layoutLastRawPoint = cocos2d::CCPointZero;
         std::set<std::pair<int, int>> m_layoutPaintedCells;
 
         CCDrawNode* m_brushPreviewNode = nullptr;
@@ -2138,6 +2137,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
     void paintLayoutAtTouch(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) {
         if (!m_editorLayer || !m_editorLayer->m_objectLayer || !m_editorLayer->m_drawGridLayer) return;
+
         float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
         if (gridSize <= 0.f) return;
 
@@ -2145,33 +2145,102 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         auto editorWorld = this->convertToWorldSpace(glPoint);
         auto objectPoint = m_editorLayer->m_objectLayer->convertToNodeSpace(editorWorld);
         auto snapped = this->getGridSnappedPos(objectPoint);
+
         int cellX = static_cast<int>(std::lround((snapped.x - gridSize * 0.5f) / gridSize));
         int cellY = static_cast<int>(std::lround((snapped.y - gridSize * 0.5f) / gridSize));
+
         std::string objectData;
 
         if (!m_fields->m_layoutHasLastCell) {
             addLayoutCellToBatch(objectData, cellX, cellY, 0, 0, gridSize);
+
             m_fields->m_layoutLastCellX = cellX;
             m_fields->m_layoutLastCellY = cellY;
+            m_fields->m_layoutLastRawPoint = objectPoint;
             m_fields->m_layoutHasLastCell = true;
         }
         else {
-            int x0 = m_fields->m_layoutLastCellX, y0 = m_fields->m_layoutLastCellY;
-            int x1 = cellX, y1 = cellY;
-            int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-            int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-            int error = dx + dy;
-            while (x0 != x1 || y0 != y1) {
-                int px = x0, py = y0;
-                int twiceError = 2 * error;
-                if (twiceError >= dy) { error += dy; x0 += sx; }
-                if (twiceError <= dx) { error += dx; y0 += sy; }
-                addLayoutCellToBatch(objectData, x0, y0, x0 - px, y0 - py, gridSize);
+            int x0 = m_fields->m_layoutLastCellX;
+            int y0 = m_fields->m_layoutLastCellY;
+            int x1 = cellX;
+            int y1 = cellY;
+
+            // Если палец ещё находится в той же клетке, не меняем
+            // опорную точку. Так небольшие движения накапливаются,
+            // и направление определяется по реальному участку линии.
+            if (x0 == x1 && y0 == y1) {
+                return;
             }
+
+            float rawDX = objectPoint.x - m_fields->m_layoutLastRawPoint.x;
+            float rawDY = objectPoint.y - m_fields->m_layoutLastRawPoint.y;
+
+            float absDX = std::fabs(rawDX);
+            float absDY = std::fabs(rawDY);
+            float dominant = std::max(absDX, absDY);
+            float minor = std::min(absDX, absDY);
+
+            // Старый код проверял каждый отдельный шаг Брезенхэма.
+            // Поэтому на наклонной линии почти все шаги, где менялась
+            // только одна координата, ошибочно становились блоками.
+            //
+            // Теперь направление определяется по всему участку между
+            // двумя соседними клетками, используя непрерывные координаты
+            // пальца. Небольшой допуск позволяет рисовать диагонали,
+            // которые не совпадают идеально с углом 45 градусов.
+            bool segmentIsDiagonal =
+                dominant > gridSize * 0.02f &&
+                minor > gridSize * 0.015f &&
+                minor >= dominant * 0.06f;
+
+            int directionX = segmentIsDiagonal
+                ? (rawDX > 0.f ? 1 : -1)
+                : 0;
+
+            int directionY = segmentIsDiagonal
+                ? (rawDY > 0.f ? 1 : -1)
+                : 0;
+
+            int dx = std::abs(x1 - x0);
+            int sx = x0 < x1 ? 1 : -1;
+            int dy = -std::abs(y1 - y0);
+            int sy = y0 < y1 ? 1 : -1;
+            int error = dx + dy;
+
+            while (x0 != x1 || y0 != y1) {
+                int twiceError = 2 * error;
+
+                if (twiceError >= dy) {
+                    error += dy;
+                    x0 += sx;
+                }
+
+                if (twiceError <= dx) {
+                    error += dx;
+                    y0 += sy;
+                }
+
+                // Все клетки одного участка получают одно и то же
+                // направление. Мы больше не определяем тип объекта
+                // по случайному одиночному шагу алгоритма.
+                addLayoutCellToBatch(
+                    objectData,
+                    x0,
+                    y0,
+                    directionX,
+                    directionY,
+                    gridSize
+                );
+            }
+
             m_fields->m_layoutLastCellX = cellX;
             m_fields->m_layoutLastCellY = cellY;
+            m_fields->m_layoutLastRawPoint = objectPoint;
         }
-        if (!objectData.empty()) this->pasteObjects(objectData, false, false);
+
+        if (!objectData.empty()) {
+            this->pasteObjects(objectData, false, false);
+        }
     }
 
     bool ccTouchBegan(
