@@ -14,6 +14,7 @@
 #include <string>
 #include <sstream>
 #include <map>
+#include <set>
 
 using namespace geode::prelude;
 
@@ -51,6 +52,24 @@ static std::mt19937 g_brushRandom{std::random_device{}()};
 
 static CCSprite* g_brushButtonBackground = nullptr;
 static CCDrawNode* g_brushPreviewNode = nullptr;
+static bool g_layoutBrushActive = false;
+static CCSprite* g_layoutBrushButtonBackground = nullptr;
+static std::string g_layoutBlockTemplate;
+static std::string g_layoutSlopeTemplate;
+static float g_layoutSlopeBaseRotation = 0.f;
+
+static void updateLayoutBrushButtonVisual() {
+    if (!g_layoutBrushButtonBackground) return;
+    g_layoutBrushButtonBackground->setColor(
+        g_layoutBrushActive ? ccc3(75, 75, 75) : ccc3(155, 220, 255)
+    );
+}
+
+static void loadLayoutBrushTemplates() {
+    g_layoutBlockTemplate = Mod::get()->getSavedValue<std::string>("layout-brush-block-template", "");
+    g_layoutSlopeTemplate = Mod::get()->getSavedValue<std::string>("layout-brush-slope-template", "");
+    g_layoutSlopeBaseRotation = Mod::get()->getSavedValue<float>("layout-brush-slope-rotation", 0.f);
+}
 
 struct BrushBounds {
     float width = 30.f;
@@ -295,6 +314,30 @@ static std::string normalizeBrushObject(std::string const& source) {
         result += parts[i];
     }
 
+    return result;
+}
+
+static std::string setLayoutObjectRotation(std::string const& source, float rotation) {
+    std::vector<std::string> parts;
+    std::stringstream stream(source);
+    std::string part;
+    while (std::getline(stream, part, ',')) parts.push_back(part);
+    bool foundRotation = false;
+    for (size_t i = 0; i + 1 < parts.size(); i += 2) {
+        if (parts[i] == "6") {
+            parts[i + 1] = fmt::format("{:.3f}", rotation);
+            foundRotation = true;
+        }
+    }
+    if (!foundRotation) {
+        parts.push_back("6");
+        parts.push_back(fmt::format("{:.3f}", rotation));
+    }
+    std::string result;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i) result += ",";
+        result += parts[i];
+    }
     return result;
 }
 
@@ -902,6 +945,115 @@ public:
     }
 };
 
+class LayoutBrushPopup : public geode::Popup {
+protected:
+    CCLabelBMFont* m_blockState = nullptr;
+    CCLabelBMFont* m_slopeState = nullptr;
+    CCLabelBMFont* m_status = nullptr;
+
+    std::vector<GameObject*> getSelectedObjects() {
+        std::vector<GameObject*> objects;
+        auto editor = EditorUI::get();
+        if (!editor) return objects;
+        if (editor->m_selectedObjects && editor->m_selectedObjects->count() > 0) {
+            for (int i = 0; i < editor->m_selectedObjects->count(); i++) {
+                auto object = static_cast<GameObject*>(editor->m_selectedObjects->objectAtIndex(i));
+                if (object) objects.push_back(object);
+            }
+        }
+        else if (editor->m_selectedObject) objects.push_back(editor->m_selectedObject);
+        return objects;
+    }
+
+    void updateStates() {
+        if (m_blockState) m_blockState->setString(g_layoutBlockTemplate.empty() ? "NOT SET" : "SET");
+        if (m_slopeState) m_slopeState->setString(g_layoutSlopeTemplate.empty() ? "NOT SET" : "SET");
+    }
+
+    void captureTemplate(bool slope) {
+        auto editor = EditorUI::get();
+        if (!editor || !editor->m_editorLayer) {
+            m_status->setString("EDITOR NOT READY");
+            return;
+        }
+        auto objects = getSelectedObjects();
+        if (objects.empty()) {
+            m_status->setString("SELECT ONE OBJECT FIRST");
+            return;
+        }
+        auto object = objects.front();
+        auto data = object->getSaveString(editor->m_editorLayer);
+        if (data.empty()) {
+            m_status->setString("COULD NOT READ OBJECT");
+            return;
+        }
+        data = normalizeBrushObject(data);
+        if (slope) {
+            g_layoutSlopeTemplate = data;
+            g_layoutSlopeBaseRotation = object->getRotation();
+            Mod::get()->setSavedValue<std::string>("layout-brush-slope-template", g_layoutSlopeTemplate);
+            Mod::get()->setSavedValue<float>("layout-brush-slope-rotation", g_layoutSlopeBaseRotation);
+            m_status->setString("SLOPE TEMPLATE SAVED");
+        }
+        else {
+            g_layoutBlockTemplate = data;
+            Mod::get()->setSavedValue<std::string>("layout-brush-block-template", g_layoutBlockTemplate);
+            m_status->setString("BLOCK TEMPLATE SAVED");
+        }
+        updateStates();
+    }
+
+    void addButton(const char* text, float x, float y, std::function<void()> callback) {
+        auto menu = CCMenu::create();
+        menu->setPosition({x, y});
+        auto sprite = ButtonSprite::create(text, 92, 0, 0.38f, false, "bigFont.fnt", "GJ_button_01.png", 0.f);
+        auto item = CCMenuItemExt::createSpriteExtra(sprite, [callback](CCMenuItemSpriteExtra*) { callback(); });
+        menu->addChild(item);
+        m_mainLayer->addChild(menu);
+    }
+
+    bool init() {
+        if (!Popup::init(340.f, 220.f)) return false;
+        setTitle("LAYOUT BRUSH SETTINGS");
+        loadLayoutBrushTemplates();
+
+        auto blockLabel = CCLabelBMFont::create("BLOCK TEMPLATE", "bigFont.fnt");
+        blockLabel->setScale(0.32f);
+        blockLabel->setPosition({105.f, 160.f});
+        m_mainLayer->addChild(blockLabel);
+        m_blockState = CCLabelBMFont::create("", "bigFont.fnt");
+        m_blockState->setScale(0.27f);
+        m_blockState->setPosition({255.f, 160.f});
+        m_mainLayer->addChild(m_blockState);
+        addButton("SET BLOCK", 170.f, 130.f, [this]() { captureTemplate(false); });
+
+        auto slopeLabel = CCLabelBMFont::create("SLOPE TEMPLATE", "bigFont.fnt");
+        slopeLabel->setScale(0.32f);
+        slopeLabel->setPosition({105.f, 88.f});
+        m_mainLayer->addChild(slopeLabel);
+        m_slopeState = CCLabelBMFont::create("", "bigFont.fnt");
+        m_slopeState->setScale(0.27f);
+        m_slopeState->setPosition({255.f, 88.f});
+        m_mainLayer->addChild(m_slopeState);
+        addButton("SET SLOPE", 170.f, 58.f, [this]() { captureTemplate(true); });
+
+        m_status = CCLabelBMFont::create("SELECT OBJECTS IN EDITOR", "bigFont.fnt");
+        m_status->setScale(0.23f);
+        m_status->setPosition({170.f, 25.f});
+        m_mainLayer->addChild(m_status);
+        updateStates();
+        return true;
+    }
+
+public:
+    static LayoutBrushPopup* create() {
+        auto ret = new LayoutBrushPopup();
+        if (ret->init()) { ret->autorelease(); return ret; }
+        delete ret;
+        return nullptr;
+    }
+};
+
 class ArtStudioPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_status = nullptr;
@@ -1165,8 +1317,7 @@ protected:
         }
         else if (hsv.h < 120.f) {
             r = x; g = c;
-        }
-        else if (hsv.h < 180.f) {
+        }        else if (hsv.h < 180.f) {
             g = c; b = x;
         }
         else if (hsv.h < 240.f) {
@@ -1591,6 +1742,10 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         int m_brushLastCellX = 0;
         int m_brushLastCellY = 0;
         bool m_brushHasLastCell = false;
+        int m_layoutLastCellX = 0;
+        int m_layoutLastCellY = 0;
+        bool m_layoutHasLastCell = false;
+        std::set<std::pair<int, int>> m_layoutPaintedCells;
 
         CCDrawNode* m_brushPreviewNode = nullptr;
 
@@ -1954,20 +2109,83 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         m_fields->m_brushLastCellY = cellY;
     }
 
+    void addLayoutCellToBatch(std::string& objectData, int cellX, int cellY, int directionX, int directionY, float gridSize) {
+        auto cell = std::make_pair(cellX, cellY);
+        if (!m_fields->m_layoutPaintedCells.insert(cell).second) return;
+        bool diagonal = directionX != 0 && directionY != 0;
+        std::string const& source = diagonal ? g_layoutSlopeTemplate : g_layoutBlockTemplate;
+
+        if (source.empty() && diagonal) {
+            if (!g_layoutBlockTemplate.empty()) {
+                auto pos = ccp((cellX + 0.5f) * gridSize, (cellY + 0.5f) * gridSize);
+                objectData += setBrushObjectPosition(g_layoutBlockTemplate, pos) + ";";
+            }
+            return;
+        }
+        if (source.empty()) return;
+
+        auto pos = ccp((cellX + 0.5f) * gridSize, (cellY + 0.5f) * gridSize);
+        auto object = setBrushObjectPosition(source, pos);
+        if (diagonal) {
+            float turn = 0.f;
+            if (directionX < 0 && directionY > 0) turn = 90.f;
+            else if (directionX < 0 && directionY < 0) turn = 180.f;
+            else if (directionX > 0 && directionY < 0) turn = 270.f;
+            object = setLayoutObjectRotation(object, std::fmod(g_layoutSlopeBaseRotation + turn + 360.f, 360.f));
+        }
+        objectData += object + ";";
+    }
+
+    void paintLayoutAtTouch(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) {
+        if (!m_editorLayer || !m_editorLayer->m_objectLayer || !m_editorLayer->m_drawGridLayer) return;
+        float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
+        if (gridSize <= 0.f) return;
+
+        auto glPoint = CCDirector::get()->convertToGL(touch->getLocationInView());
+        auto editorWorld = this->convertToWorldSpace(glPoint);
+        auto objectPoint = m_editorLayer->m_objectLayer->convertToNodeSpace(editorWorld);
+        auto snapped = this->getGridSnappedPos(objectPoint);
+        int cellX = static_cast<int>(std::lround((snapped.x - gridSize * 0.5f) / gridSize));
+        int cellY = static_cast<int>(std::lround((snapped.y - gridSize * 0.5f) / gridSize));
+        std::string objectData;
+
+        if (!m_fields->m_layoutHasLastCell) {
+            addLayoutCellToBatch(objectData, cellX, cellY, 0, 0, gridSize);
+            m_fields->m_layoutLastCellX = cellX;
+            m_fields->m_layoutLastCellY = cellY;
+            m_fields->m_layoutHasLastCell = true;
+        }
+        else {
+            int x0 = m_fields->m_layoutLastCellX, y0 = m_fields->m_layoutLastCellY;
+            int x1 = cellX, y1 = cellY;
+            int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+            int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+            int error = dx + dy;
+            while (x0 != x1 || y0 != y1) {
+                int px = x0, py = y0;
+                int twiceError = 2 * error;
+                if (twiceError >= dy) { error += dy; x0 += sx; }
+                if (twiceError <= dx) { error += dx; y0 += sy; }
+                addLayoutCellToBatch(objectData, x0, y0, x0 - px, y0 - py, gridSize);
+            }
+            m_fields->m_layoutLastCellX = cellX;
+            m_fields->m_layoutLastCellY = cellY;
+        }
+        if (!objectData.empty()) this->pasteObjects(objectData, false, false);
+    }
+
     bool ccTouchBegan(
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
-        if (!g_brushActive) {
-            return EditorUI::ccTouchBegan(touch, event);
-        }
-
+        if (!g_brushActive && !g_layoutBrushActive) return EditorUI::ccTouchBegan(touch, event);
         if (m_fields->m_brushTouchID != -1) return true;
-
         m_fields->m_brushTouchID = touch->getID();
         m_fields->m_brushHasLastCell = false;
-
-        paintAtTouch(touch, event);
+        m_fields->m_layoutHasLastCell = false;
+        m_fields->m_layoutPaintedCells.clear();
+        if (g_layoutBrushActive) paintLayoutAtTouch(touch, event);
+        else paintAtTouch(touch, event);
         return true;
     }
 
@@ -1975,27 +2193,26 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
-        if (!g_brushActive ||
-            touch->getID() != m_fields->m_brushTouchID) {
+        if ((!g_brushActive && !g_layoutBrushActive) || touch->getID() != m_fields->m_brushTouchID) {
             EditorUI::ccTouchMoved(touch, event);
             return;
         }
-
-        paintAtTouch(touch, event);
+        if (g_layoutBrushActive) paintLayoutAtTouch(touch, event);
+        else paintAtTouch(touch, event);
     }
 
     void ccTouchEnded(
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
-        if (!g_brushActive ||
-            touch->getID() != m_fields->m_brushTouchID) {
+        if ((!g_brushActive && !g_layoutBrushActive) || touch->getID() != m_fields->m_brushTouchID) {
             EditorUI::ccTouchEnded(touch, event);
             return;
         }
-
         m_fields->m_brushTouchID = -1;
         m_fields->m_brushHasLastCell = false;
+        m_fields->m_layoutHasLastCell = false;
+        m_fields->m_layoutPaintedCells.clear();
         clearBrushPreview();
     }
 
@@ -2003,8 +2220,11 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         if (!EditorUI::init(editorLayer)) return false;
 
         g_brushActive = false;
+        g_layoutBrushActive = false;
         g_brushButtonBackground = nullptr;
+        g_layoutBrushButtonBackground = nullptr;
         g_brushPreviewNode = nullptr;
+        loadLayoutBrushTemplates();
 
         m_fields->m_brushTouchID = -1;
         m_fields->m_brushHasLastCell = false;
@@ -2080,9 +2300,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 ccp(0.f, 0.f)
             );
 
-            if (std::string(buttonID) == "allium-plus-object-brush") {
-                g_brushButtonBackground = background;
-            }
+            if (std::string(buttonID) == "allium-plus-object-brush") g_brushButtonBackground = background;
+            else if (std::string(buttonID) == "allium-plus-layout-brush") g_layoutBrushButtonBackground = background;
 
             auto button = CCMenuItemExt::createSpriteExtra(
                 background,
@@ -2117,6 +2336,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                         return;
                     }
 
+                    g_layoutBrushActive = false;
                     g_brushSequentialIndex = 0;
                     g_brushActive = true;
                 }
@@ -2126,6 +2346,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 }
 
                 updateBrushButtonVisual();
+                updateLayoutBrushButtonVisual();
             }
         );
 
@@ -2136,6 +2357,36 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 if (auto popup = ObjectBrushPopup::create()) {
                     popup->show();
                 }
+            }
+        );
+
+        addToolButton(
+            "alk.allium/BrushIcon.png", "allium-plus-layout-brush",
+            [this](CCMenuItemSpriteExtra*) {
+                loadLayoutBrushTemplates();
+                if (!g_layoutBrushActive) {
+                    if (g_layoutBlockTemplate.empty()) {
+                        if (auto popup = LayoutBrushPopup::create()) popup->show();
+                        return;
+                    }
+                    g_brushActive = false;
+                    g_layoutBrushActive = true;
+                    m_fields->m_layoutPaintedCells.clear();
+                }
+                else {
+                    g_layoutBrushActive = false;
+                    m_fields->m_layoutPaintedCells.clear();
+                }
+                clearBrushPreview();
+                updateBrushButtonVisual();
+                updateLayoutBrushButtonVisual();
+            }
+        );
+
+        addToolButton(
+            "alk.allium/SettingIcon.png", "allium-plus-layout-settings",
+            [](CCMenuItemSpriteExtra*) {
+                if (auto popup = LayoutBrushPopup::create()) popup->show();
             }
         );
 
@@ -2165,18 +2416,20 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 }
                 else {
                     g_brushActive = false;
-
+                    g_layoutBrushActive = false;
                     m_fields->m_brushTouchID = -1;
                     m_fields->m_brushHasLastCell = false;
-
+                    m_fields->m_layoutHasLastCell = false;
+                    m_fields->m_layoutPaintedCells.clear();
                     clearBrushPreview();
                     updateBrushButtonVisual();
+                    updateLayoutBrushButtonVisual();
                 }
             }
         );
 
         updateBrushButtonVisual();
-
+        updateLayoutBrushButtonVisual();
         log::info("Allium Plus compact toolbar initialized!");
         return true;
     }
