@@ -43,6 +43,7 @@ static size_t g_brushSequentialIndex = 0;
 static std::mt19937 g_brushRandom{std::random_device{}()};
 
 static CCSprite* g_brushButtonBackground = nullptr;
+static CCDrawNode* g_brushPreviewNode = nullptr;
 
 struct BrushBounds {
     float width = 30.f;
@@ -61,6 +62,12 @@ static void updateBrushButtonVisual() {
             ? ccc3(75, 75, 75)
             : ccc3(155, 220, 255)
     );
+}
+
+static void clearGlobalBrushPreview() {
+    if (g_brushPreviewNode) {
+        g_brushPreviewNode->clear();
+    }
 }
 
 static void loadBrushSetNames() {
@@ -299,6 +306,9 @@ public:
 class ObjectBrushPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_status = nullptr;
+    CCLabelBMFont* m_setLabel = nullptr;
+
+    bool m_deleteArmed = false;
 
     std::vector<GameObject*> getSelectedObjects() {
         std::vector<GameObject*> objects;
@@ -448,6 +458,8 @@ protected:
         g_brushSelectedSet = static_cast<int>(index);
         loadSelectedBrushSet();
 
+        updateSetLabel(m_setLabel);
+
         m_status->setString(
             fmt::format("SAVED: {}", name).c_str()
         );
@@ -512,6 +524,89 @@ protected:
         )->show();
     }
 
+    void deleteSelectedSet() {
+        loadBrushSetNames();
+
+        if (g_brushSelectedSet < 0 ||
+            g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
+            m_status->setString("NO SET TO DELETE");
+            return;
+        }
+
+        auto names = g_brushSetNames;
+        size_t deletedIndex = static_cast<size_t>(g_brushSelectedSet);
+
+        if (g_brushActive) {
+            g_brushActive = false;
+            updateBrushButtonVisual();
+            clearGlobalBrushPreview();
+        }
+
+        // Сдвигаем следующие наборы на одну позицию назад.
+        for (size_t i = deletedIndex; i + 1 < names.size(); i++) {
+            auto nextData =
+                Mod::get()->getSavedValue<std::vector<std::string>>(
+                    fmt::format("brush-set-data-{}", i + 1),
+                    {}
+                );
+
+            auto nextBounds =
+                Mod::get()->getSavedValue<std::vector<std::string>>(
+                    fmt::format("brush-set-bounds-{}", i + 1),
+                    {}
+                );
+
+            Mod::get()->setSavedValue<std::vector<std::string>>(
+                fmt::format("brush-set-data-{}", i),
+                nextData
+            );
+
+            Mod::get()->setSavedValue<std::vector<std::string>>(
+                fmt::format("brush-set-bounds-{}", i),
+                nextBounds
+            );
+        }
+
+        // Удаляем последние данные, которые после сдвига больше не нужны.
+        size_t lastIndex = names.size() - 1;
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-data-{}", lastIndex),
+            {}
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-bounds-{}", lastIndex),
+            {}
+        );
+
+        names.erase(names.begin() + deletedIndex);
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            names
+        );
+
+        g_brushSetNames = names;
+
+        if (names.empty()) {
+            g_brushSelectedSet = -1;
+        }
+        else {
+            g_brushSelectedSet = std::min(
+                static_cast<int>(deletedIndex),
+                static_cast<int>(names.size()) - 1
+            );
+        }
+
+        loadSelectedBrushSet();
+        updateSetLabel(m_setLabel);
+
+        m_status->setString("BRUSH SET DELETED");
+
+        log::info("Allium Plus: deleted brush set");
+    }
+
     void updateSetLabel(CCLabelBMFont* label) {
         loadBrushSetNames();
 
@@ -544,11 +639,11 @@ protected:
         setTitle->setPosition({170.f, 145.f});
         m_mainLayer->addChild(setTitle);
 
-        auto setLabel = CCLabelBMFont::create("", "bigFont.fnt");
-        setLabel->setScale(0.34f);
-        setLabel->setPosition({170.f, 119.f});
-        m_mainLayer->addChild(setLabel);
-        updateSetLabel(setLabel);
+        m_setLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_setLabel->setScale(0.34f);
+        m_setLabel->setPosition({170.f, 119.f});
+        m_mainLayer->addChild(m_setLabel);
+        updateSetLabel(m_setLabel);
 
         auto makeSmallButton = [this](
             const char* text,
@@ -575,7 +670,8 @@ protected:
             m_mainLayer->addChild(menu);
         };
 
-        makeSmallButton("PREV", 75.f, 85.f, [this, setLabel]() {
+        makeSmallButton("PREV", 75.f, 85.f, [this]() {
+            m_deleteArmed = false;
             loadBrushSetNames();
 
             if (g_brushSetNames.empty()) return;
@@ -586,10 +682,11 @@ protected:
                 static_cast<int>(g_brushSetNames.size());
 
             loadSelectedBrushSet();
-            updateSetLabel(setLabel);
+            updateSetLabel(m_setLabel);
         });
 
-        makeSmallButton("NEXT", 265.f, 85.f, [this, setLabel]() {
+        makeSmallButton("NEXT", 265.f, 85.f, [this]() {
+            m_deleteArmed = false;
             loadBrushSetNames();
 
             if (g_brushSetNames.empty()) return;
@@ -599,7 +696,7 @@ protected:
                 static_cast<int>(g_brushSetNames.size());
 
             loadSelectedBrushSet();
-            updateSetLabel(setLabel);
+            updateSetLabel(m_setLabel);
         });
 
         auto modeLabel = CCLabelBMFont::create(
@@ -611,12 +708,25 @@ protected:
         modeLabel->setPosition({170.f, 85.f});
         m_mainLayer->addChild(modeLabel);
 
-        makeSmallButton("MODE", 170.f, 55.f, [modeLabel]() {
+        makeSmallButton("MODE", 170.f, 55.f, [this, modeLabel]() {
+            m_deleteArmed = false;
             g_brushRandomMode = !g_brushRandomMode;
 
             modeLabel->setString(
                 g_brushRandomMode ? "RANDOM" : "SEQUENTIAL"
             );
+        });
+
+        // Удаление выбранного набора. Требуется два нажатия.
+        makeSmallButton("DELETE", 250.f, 28.f, [this]() {
+            if (!m_deleteArmed) {
+                m_deleteArmed = true;
+                m_status->setString("TAP DELETE AGAIN");
+                return;
+            }
+
+            m_deleteArmed = false;
+            deleteSelectedSet();
         });
 
         m_status = CCLabelBMFont::create(
@@ -1340,7 +1450,70 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         bool m_brushHasLastCell = false;
 
         CCDrawNode* m_brushPreviewNode = nullptr;
+
+        // Сохранённое выделение объектов при переключении вкладок.
+        geode::Ref<CCArray> m_savedSelection = nullptr;
     };
+
+    // Сохраняем текущее выделение перед переключением вкладки.
+    void captureTabSelection() {
+        auto saved = CCArray::create();
+        if (!saved) return;
+
+        auto addUnique = [saved](GameObject* object) {
+            if (!object) return;
+
+            if (saved->indexOfObject(object) == UINT_MAX) {
+                saved->addObject(object);
+            }
+        };
+
+        if (m_selectedObject) {
+            addUnique(m_selectedObject);
+        }
+
+        if (m_selectedObjects) {
+            for (int i = 0; i < m_selectedObjects->count(); i++) {
+                auto object = static_cast<GameObject*>(
+                    m_selectedObjects->objectAtIndex(i)
+                );
+
+                addUnique(object);
+            }
+        }
+
+        m_fields->m_savedSelection = saved;
+    }
+
+    // Восстанавливаем выделение после перехода на нашу вкладку.
+    void restoreTabSelection() {
+        auto saved = m_fields->m_savedSelection;
+
+        if (!saved || saved->count() == 0) return;
+        if (!m_editorLayer || !m_editorLayer->m_objectLayer) return;
+
+        auto validObjects = CCArray::create();
+        if (!validObjects) return;
+
+        for (int i = 0; i < saved->count(); i++) {
+            auto object = static_cast<GameObject*>(
+                saved->objectAtIndex(i)
+            );
+
+            if (!object) continue;
+
+            // Не пытаемся выделять объекты, которые уже удалены.
+            if (object->getParent() != m_editorLayer->m_objectLayer) {
+                continue;
+            }
+
+            validObjects->addObject(object);
+        }
+
+        if (validObjects->count() > 0) {
+            this->changeSelectedObjects(validObjects, true);
+        }
+    }
 
     void drawBrushPreview(
         cocos2d::CCPoint snappedPosition,
@@ -1389,6 +1562,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
     void stampBrushCell(cocos2d::CCPoint snappedPosition) {
         if (!g_brushActive || g_brushSetData.empty()) return;
         if (!m_editorLayer || !m_editorLayer->m_objectLayer) return;
+        if (!m_editorLayer->m_drawGridLayer) return;
 
         size_t selected = 0;
 
@@ -1404,14 +1578,21 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             g_brushSequentialIndex++;
         }
 
-        // Фантом остаётся на исходной позиции.
+        // Фантом использует исходную позицию.
         drawBrushPreview(snappedPosition, selected);
 
-        // Сам устанавливаемый объект смещается на три блока вниз.
-        auto objectPosition = snappedPosition;
-
         float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
-        objectPosition.y -= gridSize * 3.f;
+        if (gridSize <= 0.f) return;
+
+        // Сначала смещаем объект вниз на три клетки.
+        // Затем повторно применяем штатное позиционирование по сетке.
+        // Это важно при изменении размера сетки.
+        auto objectPosition = this->getGridSnappedPos(
+            ccp(
+                snappedPosition.x,
+                snappedPosition.y - gridSize * 3.f
+            )
+        );
 
         auto objectData = setBrushObjectPosition(
             g_brushSetData[selected],
@@ -1548,16 +1729,20 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         g_brushActive = false;
         g_brushButtonBackground = nullptr;
+        g_brushPreviewNode = nullptr;
 
         m_fields->m_brushTouchID = -1;
         m_fields->m_brushHasLastCell = false;
         m_fields->m_brushPreviewNode = nullptr;
+        m_fields->m_savedSelection = nullptr;
 
         if (m_editorLayer && m_editorLayer->m_objectLayer) {
             auto preview = CCDrawNode::create();
 
             if (preview) {
                 m_fields->m_brushPreviewNode = preview;
+                g_brushPreviewNode = preview;
+
                 m_editorLayer->m_objectLayer->addChild(
                     preview,
                     1000000
@@ -1572,6 +1757,25 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         if (!buildMode) {
             log::warn("Allium Plus: Build mode not found");
             return true;
+        }
+
+        // Подписываемся на переключение стандартных вкладок.
+        // Когда пользователь уходит с них на нашу вкладку,
+        // запоминаем выделенные объекты.
+        for (auto const& tab : buildMode->getAllTabs()) {
+            if (!tab) continue;
+
+            auto tabNode = tab->getNode();
+            if (!tabNode) continue;
+
+            tabNode->addEventListener(
+                alpha::editor_tabs::Tab::SwitchTabEvent(tab.get()),
+                [this](bool show) {
+                    if (!show) {
+                        captureTabSelection();
+                    }
+                }
+            );
         }
 
         std::vector<geode::Ref<CCNode>> buttons;
@@ -1674,11 +1878,32 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         auto icon = geode::Label::create("AP", "bigFont.fnt");
 
-        buildMode->createTab(
+        auto artStudioTab = buildMode->createTab(
             "allium-plus-tab",
             tabNode,
             icon,
             100
+        );
+
+        // Обработка входа и выхода из нашей вкладки.
+        tabNode->addEventListener(
+            alpha::editor_tabs::Tab::SwitchTabEvent(artStudioTab),
+            [this](bool show) {
+                if (show) {
+                    // Возвращаем выделение, которое было до перехода.
+                    restoreTabSelection();
+                }
+                else {
+                    // При выходе из вкладки автоматически выключаем кисть.
+                    g_brushActive = false;
+
+                    m_fields->m_brushTouchID = -1;
+                    m_fields->m_brushHasLastCell = false;
+
+                    clearBrushPreview();
+                    updateBrushButtonVisual();
+                }
+            }
         );
 
         updateBrushButtonVisual();
