@@ -13,6 +13,7 @@
 #include <cmath>
 #include <string>
 #include <sstream>
+#include <map>
 
 using namespace geode::prelude;
 
@@ -36,6 +37,12 @@ static ArtStudioSettings g_settings;
 
 static std::vector<std::string> g_brushSetNames;
 static std::vector<std::string> g_brushSetData;
+static std::vector<int> g_brushSetLinks;
+
+// Каждый элемент этого массива — отдельный отпечаток кисти.
+// Связанные объекты находятся внутри одного отпечатка.
+static std::vector<std::vector<size_t>> g_brushStampGroups;
+
 static int g_brushSelectedSet = -1;
 static bool g_brushRandomMode = false;
 static bool g_brushActive = false;
@@ -48,8 +55,14 @@ static CCDrawNode* g_brushPreviewNode = nullptr;
 struct BrushBounds {
     float width = 30.f;
     float height = 30.f;
+
+    // Смещение центра прямоугольника относительно объекта.
     float offsetX = 0.f;
     float offsetY = 0.f;
+
+    // Положение объекта относительно якоря связанной группы.
+    float relativeX = 0.f;
+    float relativeY = 0.f;
 };
 
 static std::vector<BrushBounds> g_brushSetBounds;
@@ -70,6 +83,38 @@ static void clearGlobalBrushPreview() {
     }
 }
 
+static void rebuildBrushStampGroups() {
+    g_brushStampGroups.clear();
+
+    std::map<int, size_t> linkedGroupIndexes;
+
+    for (size_t i = 0; i < g_brushSetData.size(); i++) {
+        int linkedID = 0;
+
+        if (i < g_brushSetLinks.size()) {
+            linkedID = g_brushSetLinks[i];
+        }
+
+        // Объекты без Link Controls остаются отдельными отпечатками.
+        if (linkedID <= 0) {
+            g_brushStampGroups.push_back({i});
+            continue;
+        }
+
+        auto found = linkedGroupIndexes.find(linkedID);
+
+        if (found == linkedGroupIndexes.end()) {
+            size_t newIndex = g_brushStampGroups.size();
+
+            g_brushStampGroups.push_back({i});
+            linkedGroupIndexes[linkedID] = newIndex;
+        }
+        else {
+            g_brushStampGroups[found->second].push_back(i);
+        }
+    }
+}
+
 static void loadBrushSetNames() {
     g_brushSetNames = Mod::get()->getSavedValue<std::vector<std::string>>(
         "brush-set-names", {}
@@ -78,7 +123,9 @@ static void loadBrushSetNames() {
     if (g_brushSetNames.empty()) {
         g_brushSelectedSet = -1;
         g_brushSetData.clear();
+        g_brushSetLinks.clear();
         g_brushSetBounds.clear();
+        g_brushStampGroups.clear();
         return;
     }
 
@@ -94,7 +141,9 @@ static bool loadSelectedBrushSet() {
     if (g_brushSelectedSet < 0 ||
         g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
         g_brushSetData.clear();
+        g_brushSetLinks.clear();
         g_brushSetBounds.clear();
+        g_brushStampGroups.clear();
         return false;
     }
 
@@ -107,7 +156,13 @@ static bool loadSelectedBrushSet() {
             fmt::format("brush-set-bounds-{}", g_brushSelectedSet), {}
         );
 
+    auto savedLinks =
+        Mod::get()->getSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-links-{}", g_brushSelectedSet), {}
+        );
+
     g_brushSetBounds.clear();
+    g_brushSetLinks.clear();
 
     for (auto const& saved : savedBounds) {
         BrushBounds bounds;
@@ -132,7 +187,23 @@ static bool loadSelectedBrushSet() {
             bounds.offsetY = values[3];
         }
 
+        // Новые значения относительного положения.
+        // Старые Brush Sets автоматически получают нулевые смещения.
+        if (values.size() >= 6) {
+            bounds.relativeX = values[4];
+            bounds.relativeY = values[5];
+        }
+
         g_brushSetBounds.push_back(bounds);
+    }
+
+    for (auto const& saved : savedLinks) {
+        try {
+            g_brushSetLinks.push_back(std::stoi(saved));
+        }
+        catch (...) {
+            g_brushSetLinks.push_back(0);
+        }
     }
 
     while (g_brushSetBounds.size() < g_brushSetData.size()) {
@@ -143,7 +214,19 @@ static bool loadSelectedBrushSet() {
         g_brushSetBounds.resize(g_brushSetData.size());
     }
 
+    // Совместимость с наборами, созданными до добавления Link Controls.
+    while (g_brushSetLinks.size() < g_brushSetData.size()) {
+        g_brushSetLinks.push_back(0);
+    }
+
+    if (g_brushSetLinks.size() > g_brushSetData.size()) {
+        g_brushSetLinks.resize(g_brushSetData.size());
+    }
+
+    rebuildBrushStampGroups();
+
     g_brushSequentialIndex = 0;
+
     return !g_brushSetData.empty();
 }
 
@@ -195,6 +278,12 @@ static std::string normalizeBrushObject(std::string const& source) {
 
     for (size_t i = 0; i + 1 < parts.size(); i += 2) {
         if (parts[i] == "2" || parts[i] == "3") {
+            parts[i + 1] = "0";
+        }
+
+        // Link Controls: сбрасываем старую связь.
+        // Новая будет создана после установки отпечатка.
+        else if (parts[i] == "108") {
             parts[i + 1] = "0";
         }
     }
@@ -382,8 +471,23 @@ protected:
             return;
         }
 
+        // Сначала определяем исходные позиции якорей групп.
+        std::map<int, cocos2d::CCPoint> linkedAnchors;
+
+        for (auto object : objects) {
+            if (!object) continue;
+
+            int linkedID = object->m_linkedGroup;
+
+            if (linkedID > 0 &&
+                linkedAnchors.find(linkedID) == linkedAnchors.end()) {
+                linkedAnchors[linkedID] = object->getPosition();
+            }
+        }
+
         std::vector<std::string> serializedObjects;
         std::vector<std::string> serializedBounds;
+        std::vector<std::string> serializedLinks;
 
         for (auto object : objects) {
             if (!object) continue;
@@ -393,6 +497,12 @@ protected:
             if (data.empty()) continue;
 
             serializedObjects.push_back(normalizeBrushObject(data));
+
+            int linkedID = object->m_linkedGroup;
+
+            serializedLinks.push_back(
+                std::to_string(linkedID)
+            );
 
             auto rect = object->getObjectRect();
 
@@ -407,12 +517,26 @@ protected:
                 rect.origin.y + rect.size.height * 0.5f -
                 object->getPositionY();
 
+            float relativeX = 0.f;
+            float relativeY = 0.f;
+
+            // Запоминаем положение объекта относительно первого
+            // объекта его связанной группы.
+            if (linkedID > 0) {
+                auto anchor = linkedAnchors[linkedID];
+
+                relativeX = object->getPositionX() - anchor.x;
+                relativeY = object->getPositionY() - anchor.y;
+            }
+
             serializedBounds.push_back(fmt::format(
-                "{},{},{},{}",
+                "{},{},{},{},{},{}",
                 width,
                 height,
                 offsetX,
-                offsetY
+                offsetY,
+                relativeX,
+                relativeY
             ));
         }
 
@@ -447,6 +571,11 @@ protected:
         Mod::get()->setSavedValue<std::vector<std::string>>(
             fmt::format("brush-set-bounds-{}", index),
             serializedBounds
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-links-{}", index),
+            serializedLinks
         );
 
         Mod::get()->setSavedValue<std::vector<std::string>>(
@@ -542,7 +671,7 @@ protected:
             clearGlobalBrushPreview();
         }
 
-        // Сдвигаем следующие наборы на одну позицию назад.
+        // Сдвигаем данные следующих наборов.
         for (size_t i = deletedIndex; i + 1 < names.size(); i++) {
             auto nextData =
                 Mod::get()->getSavedValue<std::vector<std::string>>(
@@ -556,6 +685,12 @@ protected:
                     {}
                 );
 
+            auto nextLinks =
+                Mod::get()->getSavedValue<std::vector<std::string>>(
+                    fmt::format("brush-set-links-{}", i + 1),
+                    {}
+                );
+
             Mod::get()->setSavedValue<std::vector<std::string>>(
                 fmt::format("brush-set-data-{}", i),
                 nextData
@@ -565,9 +700,13 @@ protected:
                 fmt::format("brush-set-bounds-{}", i),
                 nextBounds
             );
+
+            Mod::get()->setSavedValue<std::vector<std::string>>(
+                fmt::format("brush-set-links-{}", i),
+                nextLinks
+            );
         }
 
-        // Удаляем последние данные, которые после сдвига больше не нужны.
         size_t lastIndex = names.size() - 1;
 
         Mod::get()->setSavedValue<std::vector<std::string>>(
@@ -577,6 +716,11 @@ protected:
 
         Mod::get()->setSavedValue<std::vector<std::string>>(
             fmt::format("brush-set-bounds-{}", lastIndex),
+            {}
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-links-{}", lastIndex),
             {}
         );
 
@@ -717,7 +861,6 @@ protected:
             );
         });
 
-        // Удаление выбранного набора. Требуется два нажатия.
         makeSmallButton("DELETE", 250.f, 28.f, [this]() {
             if (!m_deleteArmed) {
                 m_deleteArmed = true;
@@ -1451,11 +1594,9 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         CCDrawNode* m_brushPreviewNode = nullptr;
 
-        // Сохранённое выделение объектов при переключении вкладок.
         geode::Ref<CCArray> m_savedSelection = nullptr;
     };
 
-    // Сохраняем текущее выделение перед переключением вкладки.
     void captureTabSelection() {
         auto saved = CCArray::create();
         if (!saved) return;
@@ -1485,7 +1626,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         m_fields->m_savedSelection = saved;
     }
 
-    // Восстанавливаем выделение после перехода на нашу вкладку.
     void restoreTabSelection() {
         auto saved = m_fields->m_savedSelection;
 
@@ -1502,7 +1642,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
             if (!object) continue;
 
-            // Не пытаемся выделять объекты, которые уже удалены.
             if (object->getParent() != m_editorLayer->m_objectLayer) {
                 continue;
             }
@@ -1520,36 +1659,49 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         size_t selected
     ) {
         if (!m_fields->m_brushPreviewNode) return;
+        if (selected >= g_brushStampGroups.size()) return;
 
         auto preview = m_fields->m_brushPreviewNode;
         preview->clear();
 
-        if (selected >= g_brushSetBounds.size()) return;
-
-        auto const& bounds = g_brushSetBounds[selected];
-
-        float centerX = snappedPosition.x + bounds.offsetX;
-        float centerY = snappedPosition.y + bounds.offsetY;
-
-        float halfWidth = bounds.width * 0.5f;
-        float halfHeight = bounds.height * 0.5f;
-
-        CCPoint points[4] = {
-            ccp(centerX - halfWidth, centerY - halfHeight),
-            ccp(centerX + halfWidth, centerY - halfHeight),
-            ccp(centerX + halfWidth, centerY + halfHeight),
-            ccp(centerX - halfWidth, centerY + halfHeight)
-        };
+        auto const& stamp = g_brushStampGroups[selected];
 
         auto outlineColor = ccc4f(0.15f, 0.85f, 1.f, 0.95f);
 
-        for (int i = 0; i < 4; i++) {
-            preview->drawSegment(
-                points[i],
-                points[(i + 1) % 4],
-                1.5f,
-                outlineColor
-            );
+        // Отображаем контуры всех объектов отпечатка.
+        for (auto objectIndex : stamp) {
+            if (objectIndex >= g_brushSetBounds.size()) continue;
+
+            auto const& bounds = g_brushSetBounds[objectIndex];
+
+            float centerX =
+                snappedPosition.x +
+                bounds.relativeX +
+                bounds.offsetX;
+
+            float centerY =
+                snappedPosition.y +
+                bounds.relativeY +
+                bounds.offsetY;
+
+            float halfWidth = bounds.width * 0.5f;
+            float halfHeight = bounds.height * 0.5f;
+
+            CCPoint points[4] = {
+                ccp(centerX - halfWidth, centerY - halfHeight),
+                ccp(centerX + halfWidth, centerY - halfHeight),
+                ccp(centerX + halfWidth, centerY + halfHeight),
+                ccp(centerX - halfWidth, centerY + halfHeight)
+            };
+
+            for (int i = 0; i < 4; i++) {
+                preview->drawSegment(
+                    points[i],
+                    points[(i + 1) % 4],
+                    1.5f,
+                    outlineColor
+                );
+            }
         }
     }
 
@@ -1561,6 +1713,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
     void stampBrushCell(cocos2d::CCPoint snappedPosition) {
         if (!g_brushActive || g_brushSetData.empty()) return;
+        if (g_brushStampGroups.empty()) return;
+
         if (!m_editorLayer || !m_editorLayer->m_objectLayer) return;
         if (!m_editorLayer->m_drawGridLayer) return;
 
@@ -1568,38 +1722,159 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         if (g_brushRandomMode) {
             std::uniform_int_distribution<size_t> pick(
-                0, g_brushSetData.size() - 1
+                0,
+                g_brushStampGroups.size() - 1
             );
 
             selected = pick(g_brushRandom);
         }
         else {
-            selected = g_brushSequentialIndex % g_brushSetData.size();
+            selected =
+                g_brushSequentialIndex % g_brushStampGroups.size();
+
             g_brushSequentialIndex++;
         }
 
-        // Фантом использует исходную позицию.
+        auto const& stamp = g_brushStampGroups[selected];
+
+        if (stamp.empty()) return;
+
+        // Фантом отображает весь отпечаток связанной группы.
         drawBrushPreview(snappedPosition, selected);
 
         float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
         if (gridSize <= 0.f) return;
 
-        // Сначала смещаем объект вниз на три клетки.
-        // Затем повторно применяем штатное позиционирование по сетке.
-        // Это важно при изменении размера сетки.
-        auto objectPosition = this->getGridSnappedPos(
+        // Якорь смещается вниз на три клетки и проходит
+        // через штатную функцию привязки к сетке.
+        auto anchorPosition = this->getGridSnappedPos(
             ccp(
                 snappedPosition.x,
                 snappedPosition.y - gridSize * 3.f
             )
         );
 
-        auto objectData = setBrushObjectPosition(
-            g_brushSetData[selected],
-            objectPosition
-        ) + ";";
+        // Передаём все объекты одного отпечатка за один вызов.
+        // Это позволяет сохранить их взаимное расположение.
+        std::string objectData;
 
+        for (auto objectIndex : stamp) {
+            if (objectIndex >= g_brushSetData.size()) continue;
+            if (objectIndex >= g_brushSetBounds.size()) continue;
+
+            auto const& bounds = g_brushSetBounds[objectIndex];
+
+            auto objectPosition = ccp(
+                anchorPosition.x + bounds.relativeX,
+                anchorPosition.y + bounds.relativeY
+            );
+
+            objectData += setBrushObjectPosition(
+                g_brushSetData[objectIndex],
+                objectPosition
+            );
+
+            objectData += ";";
+        }
+
+        if (objectData.empty()) return;
+
+        // Запоминаем текущее выделение, чтобы не спутать его
+        // с объектами, которые будут созданы кисточкой.
+        std::vector<GameObject*> oldSelection;
+
+        if (m_selectedObjects) {
+            for (int i = 0; i < m_selectedObjects->count(); i++) {
+                auto object = static_cast<GameObject*>(
+                    m_selectedObjects->objectAtIndex(i)
+                );
+
+                if (object) oldSelection.push_back(object);
+            }
+        }
+
+        if (m_selectedObject &&
+            std::find(
+                oldSelection.begin(),
+                oldSelection.end(),
+                m_selectedObject
+            ) == oldSelection.end()) {
+            oldSelection.push_back(m_selectedObject);
+        }
+
+        // Устанавливаем весь отпечаток одной операцией.
         this->pasteObjects(objectData, false, false);
+
+        // После вставки Geometry Dash выделяет созданные объекты.
+        std::vector<GameObject*> pastedObjects;
+
+        if (m_selectedObjects) {
+            for (int i = 0; i < m_selectedObjects->count(); i++) {
+                auto object = static_cast<GameObject*>(
+                    m_selectedObjects->objectAtIndex(i)
+                );
+
+                if (!object) continue;
+
+                if (std::find(
+                    oldSelection.begin(),
+                    oldSelection.end(),
+                    object
+                ) != oldSelection.end()) {
+                    continue;
+                }
+
+                if (std::find(
+                    pastedObjects.begin(),
+                    pastedObjects.end(),
+                    object
+                ) == pastedObjects.end()) {
+                    pastedObjects.push_back(object);
+                }
+            }
+        }
+
+        if (pastedObjects.empty() && m_selectedObject) {
+            if (std::find(
+                oldSelection.begin(),
+                oldSelection.end(),
+                m_selectedObject
+            ) == oldSelection.end()) {
+                pastedObjects.push_back(m_selectedObject);
+            }
+        }
+
+        // Создаём новую Link Controls-группу для каждого отпечатка.
+        // Старый ID был сброшен в сохранённых данных, поэтому
+        // новая группа не должна затрагивать исходные объекты.
+        if (stamp.size() > 1) {
+            if (pastedObjects.size() == stamp.size()) {
+                auto linkedObjects = CCArray::create();
+
+                for (auto object : pastedObjects) {
+                    if (object) {
+                        linkedObjects->addObject(object);
+                    }
+                }
+
+                if (linkedObjects->count() > 1) {
+                    m_editorLayer->groupStickyObjects(linkedObjects);
+
+                    log::info(
+                        "Allium Plus: restored Link Controls for {} objects",
+                        linkedObjects->count()
+                    );
+                }
+            }
+            else {
+                log::warn(
+                    "Allium Plus: could not restore Link Controls. "
+                    "Expected {} pasted objects, found {}",
+                    stamp.size(),
+                    pastedObjects.size()
+                );
+            }
+        }
     }
 
     void paintAtTouch(
@@ -1759,9 +2034,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             return true;
         }
 
-        // Подписываемся на переключение стандартных вкладок.
-        // Когда пользователь уходит с них на нашу вкладку,
-        // запоминаем выделенные объекты.
         for (auto const& tab : buildMode->getAllTabs()) {
             if (!tab) continue;
 
@@ -1885,16 +2157,13 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             100
         );
 
-        // Обработка входа и выхода из нашей вкладки.
         tabNode->addEventListener(
             alpha::editor_tabs::Tab::SwitchTabEvent(artStudioTab),
             [this](bool show) {
                 if (show) {
-                    // Возвращаем выделение, которое было до перехода.
                     restoreTabSelection();
                 }
                 else {
-                    // При выходе из вкладки автоматически выключаем кисть.
                     g_brushActive = false;
 
                     m_fields->m_brushTouchID = -1;
