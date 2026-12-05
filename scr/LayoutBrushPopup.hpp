@@ -1,14 +1,12 @@
 #pragma once
 
 #include "ArtStudioCore.hpp"
-#include "BrushSetNamePopup.hpp"
 
-class ObjectBrushPopup : public geode::Popup {
+class LayoutBrushPopup : public geode::Popup {
 protected:
+    CCLabelBMFont* m_blockState = nullptr;
+    CCLabelBMFont* m_slopeState = nullptr;
     CCLabelBMFont* m_status = nullptr;
-    CCLabelBMFont* m_setLabel = nullptr;
-
-    bool m_deleteArmed = false;
 
     std::vector<GameObject*> getSelectedObjects() {
         std::vector<GameObject*> objects;
@@ -30,44 +28,24 @@ protected:
             objects.push_back(editor->m_selectedObject);
         }
 
-        std::vector<GameObject*> uniqueObjects;
+        return objects;
+    }
 
-        for (auto object : objects) {
-            if (object && std::find(
-                uniqueObjects.begin(), uniqueObjects.end(), object
-            ) == uniqueObjects.end()) {
-                uniqueObjects.push_back(object);
-            }
+    void updateStates() {
+        if (m_blockState) {
+            m_blockState->setString(
+                g_layoutBlockTemplate.empty() ? "NOT SET" : "SET"
+            );
         }
 
-        return uniqueObjects;
+        if (m_slopeState) {
+            m_slopeState->setString(
+                g_layoutSlopeTemplate.empty() ? "NOT SET" : "SET"
+            );
+        }
     }
 
-    void addActionButton(
-        const char* text,
-        float x,
-        std::function<void()> callback
-    ) {
-        auto menu = CCMenu::create();
-        menu->setPosition({x, 188.f});
-
-        auto sprite = ButtonSprite::create(
-            text, 90, 0, 0.42f, false,
-            "bigFont.fnt", "GJ_button_02.png", 0.f
-        );
-
-        auto button = CCMenuItemExt::createSpriteExtra(
-            sprite,
-            [callback](CCMenuItemSpriteExtra*) {
-                callback();
-            }
-        );
-
-        menu->addChild(button);
-        m_mainLayer->addChild(menu);
-    }
-
-    void saveSelectedSet(std::string const& name) {
+    void captureTemplate(bool slope) {
         auto editor = EditorUI::get();
 
         if (!editor || !editor->m_editorLayer) {
@@ -78,424 +56,182 @@ protected:
         auto objects = getSelectedObjects();
 
         if (objects.empty()) {
-            m_status->setString("SELECT OBJECTS FIRST");
+            m_status->setString("SELECT ONE OBJECT FIRST");
             return;
         }
 
-        std::map<int, cocos2d::CCPoint> linkedAnchors;
+        auto object = objects.front();
 
-        for (auto object : objects) {
-            if (!object) continue;
+        auto data = object->getSaveString(editor->m_editorLayer);
 
-            int linkedID = object->m_linkedGroup;
-
-            if (linkedID > 0 &&
-                linkedAnchors.find(linkedID) == linkedAnchors.end()) {
-                linkedAnchors[linkedID] = object->getPosition();
-            }
-        }
-
-        std::vector<std::string> serializedObjects;
-        std::vector<std::string> serializedBounds;
-        std::vector<std::string> serializedLinks;
-
-        for (auto object : objects) {
-            if (!object) continue;
-
-            auto data = object->getSaveString(editor->m_editorLayer);
-
-            if (data.empty()) continue;
-
-            serializedObjects.push_back(normalizeBrushObject(data));
-
-            int linkedID = object->m_linkedGroup;
-
-            serializedLinks.push_back(std::to_string(linkedID));
-
-            auto rect = object->getObjectRect();
-
-            float width = std::max(1.f, rect.size.width);
-            float height = std::max(1.f, rect.size.height);
-
-            float offsetX =
-                rect.origin.x + rect.size.width * 0.5f -
-                object->getPositionX();
-
-            float offsetY =
-                rect.origin.y + rect.size.height * 0.5f -
-                object->getPositionY();
-
-            float relativeX = 0.f;
-            float relativeY = 0.f;
-
-            if (linkedID > 0) {
-                auto anchor = linkedAnchors[linkedID];
-
-                relativeX = object->getPositionX() - anchor.x;
-                relativeY = object->getPositionY() - anchor.y;
-            }
-
-            serializedBounds.push_back(fmt::format(
-                "{},{},{},{},{},{}",
-                width,
-                height,
-                offsetX,
-                offsetY,
-                relativeX,
-                relativeY
-            ));
-        }
-
-        if (serializedObjects.empty()) {
-            m_status->setString("NOTHING TO SAVE");
+        if (data.empty()) {
+            m_status->setString("COULD NOT READ OBJECT");
             return;
         }
 
-        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            {}
-        );
+        data = normalizeBrushObject(data);
 
-        auto it = std::find(names.begin(), names.end(), name);
-        size_t index = 0;
+        auto rect = object->getObjectRect();
 
-        if (it == names.end()) {
-            index = names.size();
-            names.push_back(name);
+        float offsetX =
+            rect.origin.x +
+            rect.size.width * 0.5f -
+            object->getPositionX();
+
+        float offsetY =
+            rect.origin.y +
+            rect.size.height * 0.5f -
+            object->getPositionY();
+
+        if (slope) {
+            g_layoutSlopeTemplate = data;
+            g_layoutSlopeBaseRotation = object->getRotation();
+
+            g_layoutSlopeOffsetX = offsetX;
+            g_layoutSlopeOffsetY = offsetY;
+
+            Mod::get()->setSavedValue<std::string>(
+                "layout-brush-slope-template",
+                g_layoutSlopeTemplate
+            );
+
+            Mod::get()->setSavedValue<float>(
+                "layout-brush-slope-rotation",
+                g_layoutSlopeBaseRotation
+            );
+
+            Mod::get()->setSavedValue<float>(
+                "layout-brush-slope-offset-x",
+                g_layoutSlopeOffsetX
+            );
+
+            Mod::get()->setSavedValue<float>(
+                "layout-brush-slope-offset-y",
+                g_layoutSlopeOffsetY
+            );
+
+            m_status->setString("SLOPE TEMPLATE SAVED");
         }
         else {
-            index = static_cast<size_t>(
-                std::distance(names.begin(), it)
+            g_layoutBlockTemplate = data;
+
+            g_layoutBlockOffsetX = offsetX;
+            g_layoutBlockOffsetY = offsetY;
+
+            Mod::get()->setSavedValue<std::string>(
+                "layout-brush-block-template",
+                g_layoutBlockTemplate
             );
+
+            Mod::get()->setSavedValue<float>(
+                "layout-brush-block-offset-x",
+                g_layoutBlockOffsetX
+            );
+
+            Mod::get()->setSavedValue<float>(
+                "layout-brush-block-offset-y",
+                g_layoutBlockOffsetY
+            );
+
+            m_status->setString("BLOCK TEMPLATE SAVED");
         }
 
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            fmt::format("brush-set-data-{}", index),
-            serializedObjects
-        );
-
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            fmt::format("brush-set-bounds-{}", index),
-            serializedBounds
-        );
-
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            fmt::format("brush-set-links-{}", index),
-            serializedLinks
-        );
-
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            names
-        );
-
-        g_brushSetNames = names;
-        g_brushSelectedSet = static_cast<int>(index);
-        loadSelectedBrushSet();
-
-        updateSetLabel(m_setLabel);
-
-        m_status->setString(
-            fmt::format("SAVED: {}", name).c_str()
-        );
-
-        log::info(
-            "Allium Plus: saved brush set '{}' with {} objects",
-            name,
-            serializedObjects.size()
-        );
+        updateStates();
     }
 
-    void promptSaveSet() {
-        if (getSelectedObjects().empty()) {
-            m_status->setString("SELECT OBJECTS FIRST");
-            return;
-        }
+    void addButton(
+        const char* text,
+        float x,
+        float y,
+        std::function<void()> callback
+    ) {
+        auto menu = CCMenu::create();
+        menu->setPosition({x, y});
 
-        auto popup = BrushSetNamePopup::create(
-            [this](std::string const& name) {
-                saveSelectedSet(name);
+        auto sprite = ButtonSprite::create(
+            text, 92, 0, 0.38f, false,
+            "bigFont.fnt", "GJ_button_01.png", 0.f
+        );
+
+        auto item = CCMenuItemExt::createSpriteExtra(
+            sprite,
+            [callback](CCMenuItemSpriteExtra*) {
+                callback();
             }
         );
 
-        if (popup) popup->show();
-    }
-
-    void showSets() {
-        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            {}
-        );
-
-        if (names.empty()) {
-            FLAlertLayer::create(
-                "SAVED BRUSH SETS",
-                "No brush sets saved yet.",
-                "OK"
-            )->show();
-
-            return;
-        }
-
-        std::string message;
-
-        for (size_t i = 0; i < names.size(); i++) {
-            auto objects = Mod::get()->getSavedValue<std::vector<std::string>>(
-                fmt::format("brush-set-data-{}", i),
-                {}
-            );
-
-            message += fmt::format(
-                "{}  ({} objects)\n",
-                names[i],
-                objects.size()
-            );
-        }
-
-        FLAlertLayer::create(
-            "SAVED BRUSH SETS",
-            message.c_str(),
-            "OK"
-        )->show();
-    }
-
-    void deleteSelectedSet() {
-        loadBrushSetNames();
-
-        if (g_brushSelectedSet < 0 ||
-            g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
-            m_status->setString("NO SET TO DELETE");
-            return;
-        }
-
-        auto names = g_brushSetNames;
-        size_t deletedIndex = static_cast<size_t>(g_brushSelectedSet);
-
-        if (g_brushActive) {
-            g_brushActive = false;
-            updateBrushButtonVisual();
-            clearGlobalBrushPreview();
-        }
-
-        for (size_t i = deletedIndex; i + 1 < names.size(); i++) {
-            auto nextData =
-                Mod::get()->getSavedValue<std::vector<std::string>>(
-                    fmt::format("brush-set-data-{}", i + 1),
-                    {}
-                );
-
-            auto nextBounds =
-                Mod::get()->getSavedValue<std::vector<std::string>>(
-                    fmt::format("brush-set-bounds-{}", i + 1),
-                    {}
-                );
-
-            auto nextLinks =
-                Mod::get()->getSavedValue<std::vector<std::string>>(
-                    fmt::format("brush-set-links-{}", i + 1),
-                    {}
-                );
-
-            Mod::get()->setSavedValue<std::vector<std::string>>(
-                fmt::format("brush-set-data-{}", i),
-                nextData
-            );
-
-            Mod::get()->setSavedValue<std::vector<std::string>>(
-                fmt::format("brush-set-bounds-{}", i),
-                nextBounds
-            );
-
-            Mod::get()->setSavedValue<std::vector<std::string>>(
-                fmt::format("brush-set-links-{}", i),
-                nextLinks
-            );
-        }
-
-        size_t lastIndex = names.size() - 1;
-
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            fmt::format("brush-set-data-{}", lastIndex),
-            {}
-        );
-
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            fmt::format("brush-set-bounds-{}", lastIndex),
-            {}
-        );
-
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            fmt::format("brush-set-links-{}", lastIndex),
-            {}
-        );
-
-        names.erase(names.begin() + deletedIndex);
-
-        Mod::get()->setSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            names
-        );
-
-        g_brushSetNames = names;
-
-        if (names.empty()) {
-            g_brushSelectedSet = -1;
-        }
-        else {
-            g_brushSelectedSet = std::min(
-                static_cast<int>(deletedIndex),
-                static_cast<int>(names.size()) - 1
-            );
-        }
-
-        loadSelectedBrushSet();
-        updateSetLabel(m_setLabel);
-
-        m_status->setString("BRUSH SET DELETED");
-
-        log::info("Allium Plus: deleted brush set");
-    }
-
-    void updateSetLabel(CCLabelBMFont* label) {
-        loadBrushSetNames();
-
-        if (!label) return;
-
-        if (g_brushSelectedSet < 0 ||
-            g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
-            label->setString("NO SET SELECTED");
-            return;
-        }
-
-        label->setString(g_brushSetNames[g_brushSelectedSet].c_str());
+        menu->addChild(item);
+        m_mainLayer->addChild(menu);
     }
 
     bool init() {
-        if (!Popup::init(340.f, 230.f)) return false;
+        if (!Popup::init(340.f, 220.f)) return false;
 
-        setTitle("OBJECT BRUSH");
+        setTitle("LAYOUT BRUSH SETTINGS");
 
-        addActionButton("SAVE SET", 95.f, [this]() {
-            promptSaveSet();
-        });
+        loadLayoutBrushTemplates();
 
-        addActionButton("SAVED SETS", 245.f, [this]() {
-            showSets();
-        });
-
-        auto setTitle = CCLabelBMFont::create("BRUSH SET", "bigFont.fnt");
-        setTitle->setScale(0.27f);
-        setTitle->setPosition({170.f, 145.f});
-        m_mainLayer->addChild(setTitle);
-
-        m_setLabel = CCLabelBMFont::create("", "bigFont.fnt");
-        m_setLabel->setScale(0.34f);
-        m_setLabel->setPosition({170.f, 119.f});
-        m_mainLayer->addChild(m_setLabel);
-        updateSetLabel(m_setLabel);
-
-        auto makeSmallButton = [this](
-            const char* text,
-            float x,
-            float y,
-            std::function<void()> callback
-        ) {
-            auto menu = CCMenu::create();
-            menu->setPosition({x, y});
-
-            auto sprite = ButtonSprite::create(
-                text, 48, 0, 0.30f, false,
-                "bigFont.fnt", "GJ_button_01.png", 0.f
-            );
-
-            auto item = CCMenuItemExt::createSpriteExtra(
-                sprite,
-                [callback](CCMenuItemSpriteExtra*) {
-                    callback();
-                }
-            );
-
-            menu->addChild(item);
-            m_mainLayer->addChild(menu);
-        };
-
-        makeSmallButton("PREV", 75.f, 85.f, [this]() {
-            m_deleteArmed = false;
-            loadBrushSetNames();
-
-            if (g_brushSetNames.empty()) return;
-
-            g_brushSelectedSet =
-                (g_brushSelectedSet - 1 +
-                 static_cast<int>(g_brushSetNames.size())) %
-                static_cast<int>(g_brushSetNames.size());
-
-            loadSelectedBrushSet();
-            updateSetLabel(m_setLabel);
-        });
-
-        makeSmallButton("NEXT", 265.f, 85.f, [this]() {
-            m_deleteArmed = false;
-            loadBrushSetNames();
-
-            if (g_brushSetNames.empty()) return;
-
-            g_brushSelectedSet =
-                (g_brushSelectedSet + 1) %
-                static_cast<int>(g_brushSetNames.size());
-
-            loadSelectedBrushSet();
-            updateSetLabel(m_setLabel);
-        });
-
-        auto modeLabel = CCLabelBMFont::create(
-            g_brushRandomMode ? "RANDOM" : "SEQUENTIAL",
+        auto blockLabel = CCLabelBMFont::create(
+            "BLOCK TEMPLATE",
             "bigFont.fnt"
         );
 
-        modeLabel->setScale(0.30f);
-        modeLabel->setPosition({170.f, 85.f});
-        m_mainLayer->addChild(modeLabel);
+        blockLabel->setScale(0.32f);
+        blockLabel->setPosition({105.f, 160.f});
+        m_mainLayer->addChild(blockLabel);
 
-        makeSmallButton("MODE", 170.f, 55.f, [this, modeLabel]() {
-            m_deleteArmed = false;
-            g_brushRandomMode = !g_brushRandomMode;
+        m_blockState = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
 
-            modeLabel->setString(
-                g_brushRandomMode ? "RANDOM" : "SEQUENTIAL"
-            );
+        m_blockState->setScale(0.27f);
+        m_blockState->setPosition({255.f, 160.f});
+        m_mainLayer->addChild(m_blockState);
+
+        addButton("SET BLOCK", 170.f, 130.f, [this]() {
+            captureTemplate(false);
         });
 
-        makeSmallButton("DELETE", 250.f, 28.f, [this]() {
-            if (!m_deleteArmed) {
-                m_deleteArmed = true;
-                m_status->setString("TAP DELETE AGAIN");
-                return;
-            }
+        auto slopeLabel = CCLabelBMFont::create(
+            "SLOPE TEMPLATE",
+            "bigFont.fnt"
+        );
 
-            m_deleteArmed = false;
-            deleteSelectedSet();
+        slopeLabel->setScale(0.32f);
+        slopeLabel->setPosition({105.f, 88.f});
+        m_mainLayer->addChild(slopeLabel);
+
+        m_slopeState = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
+
+        m_slopeState->setScale(0.27f);
+        m_slopeState->setPosition({255.f, 88.f});
+        m_mainLayer->addChild(m_slopeState);
+
+        addButton("SET SLOPE", 170.f, 58.f, [this]() {
+            captureTemplate(true);
         });
 
         m_status = CCLabelBMFont::create(
-            g_brushActive ? "BRUSH ACTIVE" : "READY",
+            "SELECT OBJECTS IN EDITOR",
             "bigFont.fnt"
         );
 
-        m_status->setScale(0.25f);
-        m_status->setPosition({95.f, 28.f});
+        m_status->setScale(0.23f);
+        m_status->setPosition({170.f, 25.f});
         m_mainLayer->addChild(m_status);
 
-        m_status->setString(
-            g_brushActive ? "BRUSH ACTIVE" : "TAP BRUSH BUTTON TO PAINT"
-        );
+        updateStates();
 
         return true;
     }
 
 public:
-    static ObjectBrushPopup* create() {
-        auto ret = new ObjectBrushPopup();
+    static LayoutBrushPopup* create() {
+        auto ret = new LayoutBrushPopup();
 
         if (ret->init()) {
             ret->autorelease();
