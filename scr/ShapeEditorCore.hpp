@@ -59,4 +59,6 @@ void shapeEditorEndEdit();
 
 std::vector<ShapePoint> shapeEditorBuildOutline();
 
+bool shapeEditorGenerateTriangles();
+
 void updateShapeEditorPreview();
