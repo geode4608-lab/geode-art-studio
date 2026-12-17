@@ -1,22 +1,19 @@
-
 #pragma once
 
 #include <Geode/Geode.hpp>
 #include <vector>
 
-// Режим размещения наборов.
 enum class TextStudioBrushMode {
     Inside,
-    Outside
+    Outside,
+    Path
 };
 
-// Порядок выбора наборов.
 enum class TextStudioBrushDistribution {
     Random,
     Sequential
 };
 
-// Настройки Text Studio Brush.
 struct TextStudioBrushSettings {
     TextStudioBrushMode mode = TextStudioBrushMode::Inside;
 
@@ -30,11 +27,7 @@ struct TextStudioBrushSettings {
     bool rotateToPath = true;
 };
 
-// Глобальные настройки генератора.
 extern TextStudioBrushSettings g_textStudioBrushSettings;
-
-// Индексы выбранных Object Brush Sets.
 extern std::vector<int> g_textStudioBrushSelectedSets;
 
-// Генерация объектов по текущей форме текста.
 bool textStudioBrushGenerate();
