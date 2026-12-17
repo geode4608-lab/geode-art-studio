@@ -11,9 +11,14 @@
   "name": "Allium Plus",
   "version": "v1.0.0",
   "developer": "geode4608-lab",
-  "description": "Additional drawing tools for the Geometry Dash editor",
+  "description": "Additional drawing tools for the Geometry Dash editor. DLC for the Allium Drawing Tool of some sort",
   "dependencies": {
     "alphalaneous.editortab_api": ">=v3.0.0-beta.7",
     "alk.allium": ">=1.0.13"
+  },
+  "resources": {
+    "sprites": [
+      "resources/allium-plus-tab.png"
+    ]
   }
 }
