@@ -1,8 +1,10 @@
+
 #include "ArtStudioCore.hpp"
 #include "ArtStudioPopup.hpp"
 #include "ObjectBrushPopup.hpp"
 #include "ShapeEditorCore.hpp"
 #include "ShapeEditorPopup.hpp"
+#include "TextStudioPopup.hpp"
 
 // ============================================================
 // SHAPE EDITOR PREVIEW
@@ -802,6 +804,18 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             "allium-plus-shape-editor",
             [](CCMenuItemSpriteExtra*) {
                 if (auto popup = ShapeEditorPopup::create()) {
+                    popup->show();
+                }
+            }
+        );
+
+
+        // Text Studio.
+        addToolButton(
+            "alk.allium/TextIcon.png",
+            "allium-plus-text-studio",
+            [](CCMenuItemSpriteExtra*) {
+                if (auto popup = TextStudioPopup::create()) {
                     popup->show();
                 }
             }
