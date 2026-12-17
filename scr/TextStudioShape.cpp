@@ -1,0 +1,903 @@
+#include "TextStudioShape.hpp"
+#include "TextStudioCore.hpp"
+
+#define TTF_FONT_PARSER_IMPLEMENTATION
+#include "third_party/ttfParser.h"
+#include "third_party/earcut.hpp"
+
+#include <Geode/utils/file.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace geode::prelude;
+
+namespace {
+    constexpr double FONT_SCALE = 0.13;
+    constexpr int CURVE_STEPS = 8;
+    constexpr double EDIT_RADIUS = 19.0;
+    constexpr double PI = 3.14159265358979323846;
+
+    struct TextTriangle {
+        std::array<TextStudioPoint, 3> points;
+    };
+
+    std::vector<TextStudioGlyphShape> g_glyphs;
+    CCDrawNode* g_preview = nullptr;
+    bool g_active = false;
+
+    int g_selectedType = 0;
+    std::size_t g_selectedGlyph = 0;
+    std::size_t g_selectedContour = 0;
+    std::size_t g_selectedPoint = 0;
+
+    TextStudioPoint midpoint(
+        TextStudioPoint const& a,
+        TextStudioPoint const& b
+    ) {
+        return {
+            (a.x + b.x) * 0.5,
+            (a.y + b.y) * 0.5
+        };
+    }
+
+    double distanceSquared(
+        TextStudioPoint const& a,
+        TextStudioPoint const& b
+    ) {
+        double x = a.x - b.x;
+        double y = a.y - b.y;
+        return x * x + y * y;
+    }
+
+    TextStudioPoint bezier(
+        TextStudioPoint const& a,
+        TextStudioPoint const& c,
+        TextStudioPoint const& b,
+        double t
+    ) {
+        double u = 1.0 - t;
+
+        return {
+            u * u * a.x + 2.0 * u * t * c.x + t * t * b.x,
+            u * u * a.y + 2.0 * u * t * c.y + t * t * b.y
+        };
+    }
+
+    std::vector<TextStudioPoint> sampleContour(
+        TextStudioContour const& contour
+    ) {
+        std::vector<TextStudioPoint> out;
+
+        auto count = contour.vertices.size();
+
+        if (count < 3 || contour.controls.size() != count) {
+            return out;
+        }
+
+        out.reserve(count * CURVE_STEPS);
+
+        for (std::size_t i = 0; i < count; ++i) {
+            auto const& a = contour.vertices[i];
+            auto const& b = contour.vertices[(i + 1) % count];
+            auto const& c = contour.controls[i];
+
+            bool curved =
+                i < contour.curved.size() &&
+                contour.curved[i];
+
+            for (int step = 0; step < CURVE_STEPS; ++step) {
+                double t =
+                    static_cast<double>(step) / CURVE_STEPS;
+
+                out.push_back(
+                    curved
+                        ? bezier(a, c, b, t)
+                        : TextStudioPoint{
+                            a.x + (b.x - a.x) * t,
+                            a.y + (b.y - a.y) * t
+                        }
+                );
+            }
+        }
+
+        return out;
+    }
+
+    double ringArea(
+        std::vector<TextStudioPoint> const& ring
+    ) {
+        double area = 0.0;
+
+        for (std::size_t i = 0; i < ring.size(); ++i) {
+            auto const& a = ring[i];
+            auto const& b = ring[(i + 1) % ring.size()];
+
+            area += a.x * b.y - b.x * a.y;
+        }
+
+        return area * 0.5;
+    }
+
+    bool pointInRing(
+        TextStudioPoint const& p,
+        std::vector<TextStudioPoint> const& ring
+    ) {
+        bool inside = false;
+
+        if (ring.size() < 3) return false;
+
+        for (
+            std::size_t i = 0, j = ring.size() - 1;
+            i < ring.size();
+            j = i++
+        ) {
+            auto const& a = ring[i];
+            auto const& b = ring[j];
+
+            bool crosses =
+                ((a.y > p.y) != (b.y > p.y)) &&
+                (
+                    p.x <
+                    (b.x - a.x) * (p.y - a.y) /
+                    ((b.y - a.y) == 0.0 ? 1e-12 : (b.y - a.y))
+                    + a.x
+                );
+
+            if (crosses) inside = !inside;
+        }
+
+        return inside;
+    }
+
+    std::vector<TextTriangle> triangulateGlyph(
+        TextStudioGlyphShape const& glyph
+    ) {
+        std::vector<TextTriangle> triangles;
+        std::vector<std::vector<TextStudioPoint>> rings;
+
+        rings.reserve(glyph.contours.size());
+
+        for (auto const& contour : glyph.contours) {
+            auto ring = sampleContour(contour);
+
+            if (
+                ring.size() >= 3 &&
+                std::abs(ringArea(ring)) > 0.001
+            ) {
+                rings.push_back(std::move(ring));
+            }
+        }
+
+        if (rings.empty()) return triangles;
+
+        std::vector<int> parent(rings.size(), -1);
+        std::vector<int> depth(rings.size(), 0);
+        std::vector<double> areas(rings.size());
+
+        for (std::size_t i = 0; i < rings.size(); ++i) {
+            areas[i] = std::abs(ringArea(rings[i]));
+        }
+
+        for (std::size_t i = 0; i < rings.size(); ++i) {
+            double smallest =
+                std::numeric_limits<double>::max();
+
+            auto probe = rings[i].front();
+
+            for (std::size_t j = 0; j < rings.size(); ++j) {
+                if (i == j || areas[j] <= areas[i]) continue;
+
+                if (
+                    pointInRing(probe, rings[j]) &&
+                    areas[j] < smallest
+                ) {
+                    smallest = areas[j];
+                    parent[i] = static_cast<int>(j);
+                }
+            }
+        }
+
+        for (std::size_t i = 0; i < rings.size(); ++i) {
+            int p = parent[i];
+            int guard = 0;
+
+            while (
+                p >= 0 &&
+                guard++ < static_cast<int>(rings.size())
+            ) {
+                depth[i]++;
+                p = parent[static_cast<std::size_t>(p)];
+            }
+        }
+
+        for (std::size_t outer = 0; outer < rings.size(); ++outer) {
+            if (depth[outer] % 2 != 0) continue;
+
+            using EarPoint = std::array<double, 2>;
+
+            std::vector<std::vector<EarPoint>> polygon;
+            std::vector<TextStudioPoint> flattened;
+
+            auto appendRing = [&](std::size_t index) {
+                std::vector<EarPoint> earRing;
+
+                earRing.reserve(rings[index].size());
+
+                for (auto const& p : rings[index]) {
+                    earRing.push_back({p.x, p.y});
+                    flattened.push_back(p);
+                }
+
+                polygon.push_back(std::move(earRing));
+            };
+
+            appendRing(outer);
+
+            for (std::size_t hole = 0; hole < rings.size(); ++hole) {
+                if (
+                    parent[hole] == static_cast<int>(outer) &&
+                    depth[hole] == depth[outer] + 1
+                ) {
+                    appendRing(hole);
+                }
+            }
+
+            auto indices =
+                mapbox::earcut<std::uint32_t>(polygon);
+
+            for (
+                std::size_t i = 0;
+                i + 2 < indices.size();
+                i += 3
+            ) {
+                if (
+                    indices[i] >= flattened.size() ||
+                    indices[i + 1] >= flattened.size() ||
+                    indices[i + 2] >= flattened.size()
+                ) {
+                    continue;
+                }
+
+                triangles.push_back({{
+                    flattened[indices[i]],
+                    flattened[indices[i + 1]],
+                    flattened[indices[i + 2]]
+                }});
+            }
+        }
+
+        return triangles;
+    }
+
+    std::vector<std::uint32_t> decodeUTF8(
+        std::string const& text
+    ) {
+        std::vector<std::uint32_t> out;
+
+        for (std::size_t i = 0; i < text.size();) {
+            unsigned char c =
+                static_cast<unsigned char>(text[i]);
+
+            std::uint32_t value = 0;
+            std::size_t length = 1;
+
+            if (c < 0x80) {
+                value = c;
+            }
+            else if ((c & 0xE0) == 0xC0 && i + 1 < text.size()) {
+                value = c & 0x1F;
+                length = 2;
+            }
+            else if ((c & 0xF0) == 0xE0 && i + 2 < text.size()) {
+                value = c & 0x0F;
+                length = 3;
+            }
+            else if ((c & 0xF8) == 0xF0 && i + 3 < text.size()) {
+                value = c & 0x07;
+                length = 4;
+            }
+            else {
+                out.push_back('?');
+                ++i;
+                continue;
+            }
+
+            bool valid = true;
+
+            for (std::size_t j = 1; j < length; ++j) {
+                unsigned char next =
+                    static_cast<unsigned char>(text[i + j]);
+
+                if ((next & 0xC0) != 0x80) {
+                    valid = false;
+                    break;
+                }
+
+                value = (value << 6) | (next & 0x3F);
+            }
+
+            if (!valid) {
+                out.push_back('?');
+                ++i;
+            }
+            else {
+                out.push_back(value);
+                i += length;
+            }
+        }
+
+        return out;
+    }
+
+    bool getEditorOrigin(TextStudioPoint& origin) {
+        auto editor = LevelEditorLayer::get();
+        auto ui = EditorUI::get();
+
+        if (!editor || !editor->m_objectLayer || !ui) {
+            return false;
+        }
+
+        auto size = ui->getContentSize();
+
+        auto world = ui->convertToWorldSpace(
+            ccp(size.width * 0.5f, size.height * 0.5f)
+        );
+
+        auto local =
+            editor->m_objectLayer->convertToNodeSpace(world);
+
+        origin = {local.x, local.y};
+
+        return true;
+    }
+
+    bool buildGlyphShapes(
+        TTFFontParser::FontData& font,
+        std::string const& sourceText,
+        TextStudioPoint origin
+    ) {
+        g_glyphs.clear();
+
+        auto codepoints = decodeUTF8(sourceText);
+
+        if (codepoints.empty()) return false;
+        if (font.meta_data.unitsPerEm == 0) return false;
+
+        std::vector<std::vector<std::uint32_t>> lines(1);
+
+        for (auto cp : codepoints) {
+            if (cp == '\n') {
+                lines.emplace_back();
+            }
+            else {
+                lines.back().push_back(cp);
+            }
+        }
+
+        std::vector<double> lineWidths(lines.size(), 0.0);
+
+        for (std::size_t line = 0; line < lines.size(); ++line) {
+            double cursor = 0.0;
+
+            TTFFontParser::Glyph const* previous = nullptr;
+
+            for (auto cp : lines[line]) {
+                auto it = font.glyphs.find(cp);
+
+                if (it == font.glyphs.end()) {
+                    it = font.glyphs.find('?');
+                }
+
+                if (it == font.glyphs.end()) continue;
+
+                auto const& glyph = it->second;
+
+                if (previous && font.has_kearning_table) {
+                    cursor += TTFFontParser::get_kearning_offset(
+                        &font,
+                        static_cast<std::uint32_t>(previous->glyph_index),
+                        static_cast<std::uint32_t>(glyph.glyph_index)
+                    );
+                }
+
+                cursor += glyph.advance_width;
+                previous = &glyph;
+            }
+
+            lineWidths[line] = cursor;
+        }
+
+        double lineHeight =
+            font.meta_data.Ascender -
+            font.meta_data.Descender +
+            font.meta_data.LineGap;
+
+        if (lineHeight <= 0.0) {
+            lineHeight = font.meta_data.unitsPerEm;
+        }
+
+        double totalHeight =
+            lineHeight * static_cast<double>(lines.size() - 1);
+
+        for (std::size_t line = 0; line < lines.size(); ++line) {
+            double cursor = -lineWidths[line] * 0.5;
+
+            double baseline =
+                totalHeight * 0.5 -
+                static_cast<double>(line) * lineHeight;
+
+            TTFFontParser::Glyph const* previous = nullptr;
+
+            for (auto cp : lines[line]) {
+                auto it = font.glyphs.find(cp);
+
+                if (it == font.glyphs.end()) {
+                    it = font.glyphs.find('?');
+                }
+
+                if (it == font.glyphs.end()) continue;
+
+                auto const& glyph = it->second;
+
+                if (previous && font.has_kearning_table) {
+                    cursor += TTFFontParser::get_kearning_offset(
+                        &font,
+                        static_cast<std::uint32_t>(previous->glyph_index),
+                        static_cast<std::uint32_t>(glyph.glyph_index)
+                    );
+                }
+
+                TextStudioGlyphShape shaped;
+
+                for (auto const& path : glyph.path_list) {
+                    TextStudioContour contour;
+
+                    for (auto const& curve : path.geometry) {
+                        TextStudioPoint a {
+                            origin.x +
+                                (cursor + curve.p0.x) * FONT_SCALE,
+                            origin.y +
+                                (baseline + curve.p0.y) * FONT_SCALE
+                        };
+
+                        TextStudioPoint b {
+                            origin.x +
+                                (cursor + curve.p1.x) * FONT_SCALE,
+                            origin.y +
+                                (baseline + curve.p1.y) * FONT_SCALE
+                        };
+
+                        TextStudioPoint c {
+                            origin.x +
+                                (cursor + curve.c.x) * FONT_SCALE,
+                            origin.y +
+                                (baseline + curve.c.y) * FONT_SCALE
+                        };
+
+                        contour.vertices.push_back(a);
+
+                        contour.controls.push_back(
+                            curve.is_curve ? c : midpoint(a, b)
+                        );
+
+                        contour.curved.push_back(curve.is_curve);
+                    }
+
+                    if (contour.vertices.size() >= 3) {
+                        shaped.contours.push_back(
+                            std::move(contour)
+                        );
+                    }
+                }
+
+                if (!shaped.contours.empty()) {
+                    g_glyphs.push_back(std::move(shaped));
+                }
+
+                cursor += glyph.advance_width;
+                previous = &glyph;
+            }
+        }
+
+        return !g_glyphs.empty();
+    }
+
+    void drawLine(
+        CCDrawNode* node,
+        TextStudioPoint const& a,
+        TextStudioPoint const& b,
+        ccColor4F color,
+        float width = 1.5f
+    ) {
+        node->drawSegment(
+            ccp(a.x, a.y),
+            ccp(b.x, b.y),
+            width,
+            color
+        );
+    }
+}
+
+bool textStudioIsActive() {
+    return g_active;
+}
+
+void textStudioUpdatePreview() {
+    if (!g_preview) return;
+
+    g_preview->clear();
+
+    for (auto const& glyph : g_glyphs) {
+        auto triangles = triangulateGlyph(glyph);
+
+        for (auto const& triangle : triangles) {
+            CCPoint points[3] = {
+                ccp(triangle.points[0].x, triangle.points[0].y),
+                ccp(triangle.points[1].x, triangle.points[1].y),
+                ccp(triangle.points[2].x, triangle.points[2].y)
+            };
+
+            g_preview->drawPolygon(
+                points,
+                3,
+                ccc4f(0.15f, 0.65f, 1.f, 0.28f),
+                0.f,
+                ccc4f(0.15f, 0.85f, 1.f, 0.f)
+            );
+        }
+
+        for (auto const& contour : glyph.contours) {
+            auto outline = sampleContour(contour);
+
+            for (std::size_t i = 0; i < outline.size(); ++i) {
+                drawLine(
+                    g_preview,
+                    outline[i],
+                    outline[(i + 1) % outline.size()],
+                    ccc4f(0.15f, 0.85f, 1.f, 1.f),
+                    1.7f
+                );
+            }
+
+            for (
+                std::size_t i = 0;
+                i < contour.vertices.size();
+                ++i
+            ) {
+                auto const& vertex = contour.vertices[i];
+
+                g_preview->drawDot(
+                    ccp(vertex.x, vertex.y),
+                    4.2f,
+                    ccc4f(1.f, 1.f, 1.f, 1.f)
+                );
+
+                auto const& control = contour.controls[i];
+
+                if (
+                    i < contour.curved.size() &&
+                    contour.curved[i]
+                ) {
+                    drawLine(
+                        g_preview,
+                        vertex,
+                        control,
+                        ccc4f(1.f, 0.68f, 0.12f, 0.75f),
+                        1.f
+                    );
+
+                    g_preview->drawDot(
+                        ccp(control.x, control.y),
+                        3.7f,
+                        ccc4f(1.f, 0.65f, 0.1f, 1.f)
+                    );
+                }
+            }
+        }
+    }
+}
+
+bool textStudioCreatePreview() {
+    auto paths = text_studio::getFontPaths();
+    int selected = text_studio::getSelectedFont();
+
+    auto text = Mod::get()->getSavedValue<std::string>(
+        "text-studio-text",
+        ""
+    );
+
+    if (
+        paths.empty() ||
+        selected < 0 ||
+        selected >= static_cast<int>(paths.size()) ||
+        text.empty()
+    ) {
+        return false;
+    }
+
+    auto bytesResult = utils::file::readBinary(
+        asp::fs::Path{paths[selected]}
+    );
+
+    if (!bytesResult) return false;
+
+    auto bytes = std::move(bytesResult).unwrap();
+
+    if (bytes.empty()) return false;
+
+    TTFFontParser::FontData font;
+
+    if (
+        TTFFontParser::parse_data(
+            reinterpret_cast<char const*>(bytes.data()),
+            &font
+        ) != 0
+    ) {
+        return false;
+    }
+
+    TextStudioPoint origin;
+
+    if (!getEditorOrigin(origin)) return false;
+
+    if (!buildGlyphShapes(font, text, origin)) return false;
+
+    auto editor = LevelEditorLayer::get();
+
+    if (!editor || !editor->m_objectLayer) {
+        return false;
+    }
+
+    if (g_preview) {
+        g_preview->removeFromParentAndCleanup(true);
+        g_preview = nullptr;
+    }
+
+    g_preview = CCDrawNode::create();
+
+    if (!g_preview) return false;
+
+    editor->m_objectLayer->addChild(g_preview, 1000002);
+
+    g_active = true;
+    g_selectedType = 0;
+
+    textStudioUpdatePreview();
+
+    return true;
+}
+
+void textStudioApply() {
+    if (!g_active) return;
+
+    auto editor = LevelEditorLayer::get();
+
+    if (!editor || !editor->m_objectLayer) return;
+
+    auto objects = CCArray::create();
+
+    if (!objects) return;
+
+    int colorID = 0;
+
+    auto ui = EditorUI::get();
+
+    if (
+        ui &&
+        ui->m_selectedObject &&
+        ui->m_selectedObject->m_baseColor
+    ) {
+        colorID = ui->m_selectedObject->m_baseColor->m_colorID;
+    }
+
+    for (auto const& glyph : g_glyphs) {
+        auto triangles = triangulateGlyph(glyph);
+
+        for (auto const& triangle : triangles) {
+            auto const& p1 = triangle.points[0];
+            auto const& p2 = triangle.points[1];
+            auto const& p3 = triangle.points[2];
+
+            double ix = (p1.x - p3.x) / 30.0;
+            double iy = (p1.y - p3.y) / 30.0;
+
+            double jx = (p2.x - p1.x) / 30.0;
+            double jy = (p2.y - p1.y) / 30.0;
+
+            double sx = std::sqrt(ix * ix + iy * iy);
+            double sy = std::sqrt(jx * jx + jy * jy);
+
+            if (sx < 0.001 || sy < 0.001) continue;
+
+            auto position = ccp(
+                static_cast<float>((p2.x + p3.x) * 0.5),
+                static_cast<float>((p2.y + p3.y) * 0.5)
+            );
+
+            auto object = editor->createObject(
+                693,
+                position,
+                false
+            );
+
+            if (!object) continue;
+
+            object->setRotationX(
+                static_cast<float>(
+                    std::atan2(jx, jy) * 180.0 / PI
+                )
+            );
+
+            object->setRotationY(
+                static_cast<float>(
+                    std::atan2(-iy, ix) * 180.0 / PI
+                )
+            );
+
+            object->updateCustomScaleX(
+                static_cast<float>(sx)
+            );
+
+            object->updateCustomScaleY(
+                static_cast<float>(sy)
+            );
+
+            if (object->m_baseColor) {
+                object->m_baseColor->m_colorID = colorID;
+                object->m_updateParents = true;
+            }
+
+            if (object->m_detailColor) {
+                object->m_detailColor->m_colorID = colorID;
+                object->m_updateParents = true;
+            }
+
+            objects->addObject(object);
+
+            if (editor->m_undoObjects) {
+                editor->m_undoObjects->removeLastObject();
+            }
+        }
+    }
+
+    if (objects->count() > 0) {
+        if (ui) {
+            ui->deselectAll();
+            ui->selectObjects(objects, false);
+            ui->onGroupSticky(nullptr);
+            ui->deselectAll();
+        }
+
+        if (editor->m_undoObjects) {
+            editor->m_undoObjects->addObject(
+                UndoObject::createWithArray(
+                    objects,
+                    UndoCommand::Paste
+                )
+            );
+        }
+    }
+
+    textStudioCancel();
+}
+
+void textStudioCancel() {
+    g_active = false;
+    g_selectedType = 0;
+    g_glyphs.clear();
+
+    if (g_preview) {
+        g_preview->removeFromParentAndCleanup(true);
+        g_preview = nullptr;
+    }
+}
+
+bool textStudioBeginEdit(TextStudioPoint point) {
+    if (!g_active) return false;
+
+    double best = EDIT_RADIUS * EDIT_RADIUS;
+
+    g_selectedType = 0;
+
+    for (std::size_t gi = 0; gi < g_glyphs.size(); ++gi) {
+        for (
+            std::size_t ci = 0;
+            ci < g_glyphs[gi].contours.size();
+            ++ci
+        ) {
+            auto const& contour =
+                g_glyphs[gi].contours[ci];
+
+            for (
+                std::size_t pi = 0;
+                pi < contour.vertices.size();
+                ++pi
+            ) {
+                double d = distanceSquared(
+                    point,
+                    contour.vertices[pi]
+                );
+
+                if (d < best) {
+                    best = d;
+                    g_selectedType = 1;
+                    g_selectedGlyph = gi;
+                    g_selectedContour = ci;
+                    g_selectedPoint = pi;
+                }
+
+                if (
+                    pi < contour.curved.size() &&
+                    contour.curved[pi]
+                ) {
+                    d = distanceSquared(
+                        point,
+                        contour.controls[pi]
+                    );
+
+                    if (d < best) {
+                        best = d;
+                        g_selectedType = 2;
+                        g_selectedGlyph = gi;
+                        g_selectedContour = ci;
+                        g_selectedPoint = pi;
+                    }
+                }
+            }
+        }
+    }
+
+    return g_selectedType != 0;
+}
+
+void textStudioMoveEdit(TextStudioPoint point) {
+    if (
+        !g_active ||
+        g_selectedType == 0 ||
+        g_selectedGlyph >= g_glyphs.size()
+    ) {
+        return;
+    }
+
+    auto& contours =
+        g_glyphs[g_selectedGlyph].contours;
+
+    if (g_selectedContour >= contours.size()) return;
+
+    auto& contour = contours[g_selectedContour];
+
+    if (
+        g_selectedType == 1 &&
+        g_selectedPoint < contour.vertices.size()
+    ) {
+        auto old = contour.vertices[g_selectedPoint];
+
+        double dx = point.x - old.x;
+        double dy = point.y - old.y;
+
+        contour.vertices[g_selectedPoint] = point;
+
+        if (g_selectedPoint < contour.controls.size()) {
+            contour.controls[g_selectedPoint].x += dx;
+            contour.controls[g_selectedPoint].y += dy;
+        }
+    }
+    else if (
+        g_selectedType == 2 &&
+        g_selectedPoint < contour.controls.size()
+    ) {
+        contour.controls[g_selectedPoint] = point;
+    }
+
+    textStudioUpdatePreview();
+}
+
+void textStudioEndEdit() {
+    g_selectedType = 0;
+}
