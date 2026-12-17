@@ -800,7 +800,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         // Shape Editor.
         addToolButton(
-            "alk.allium/BrushIcon.png",
+            "alk.allium/BezierIcon.png",
             "allium-plus-shape-editor",
             [](CCMenuItemSpriteExtra*) {
                 if (auto popup = ShapeEditorPopup::create()) {
@@ -832,7 +832,19 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         tabNode->setID("allium-plus-tab-bar");
 
-        auto icon = geode::Label::create("AP", "bigFont.fnt");
+        auto iconPath = (
+    Mod::get()->getResourcesDir() / "allium-plus-tab.png"
+).string();
+
+CCNode* icon = CCSprite::create(iconPath.c_str());
+
+if (icon) {
+    icon->setScale(0.65f);
+}
+else {
+    log::warn("Allium Plus: failed to load custom tab icon");
+    icon = geode::Label::create("AP", "bigFont.fnt");
+}
 
         auto artStudioTab = buildMode->createTab(
             "allium-plus-tab",
