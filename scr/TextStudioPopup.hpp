@@ -1,7 +1,7 @@
-
 #pragma once
 
 #include "TextStudioCore.hpp"
+#include "TextStudioShape.hpp"
 
 #include <Geode/utils/async.hpp>
 #include <Geode/ui/TextInput.hpp>
@@ -66,11 +66,10 @@ protected:
                 text_studio::setSelectedFont(0);
             }
 
-            std::string name = "UNKNOWN FONT";
-
-            if (selected < static_cast<int>(names.size())) {
-                name = names[selected];
-            }
+            std::string name =
+                selected < static_cast<int>(names.size())
+                    ? names[selected]
+                    : "UNKNOWN FONT";
 
             m_fontLabel->setString(
                 fmt::format(
@@ -83,7 +82,9 @@ protected:
         }
 
         m_status->setString(
-            paths.empty() ? "IMPORT A FONT TO BEGIN" : "FONT READY"
+            paths.empty()
+                ? "IMPORT A FONT TO BEGIN"
+                : "FONT READY"
         );
     }
 
@@ -119,18 +120,16 @@ protected:
                         "Could not open the font picker.",
                         "OK"
                     )->show();
+
                     return;
                 }
 
                 auto selected = std::move(result).unwrap();
 
-                if (!selected.has_value()) {
-                    auto popup = TextStudioPopup::create();
-                    if (popup) popup->show();
-                    return;
-                }
-
-                if (!text_studio::importFont(*selected)) {
+                if (
+                    selected.has_value() &&
+                    !text_studio::importFont(*selected)
+                ) {
                     FLAlertLayer::create(
                         "Text Studio",
                         "Could not import this font. Make sure it is a valid TTF file.",
@@ -139,9 +138,32 @@ protected:
                 }
 
                 auto popup = TextStudioPopup::create();
+
                 if (popup) popup->show();
             }
         );
+    }
+
+    void onPreviewOrApply() {
+        saveText();
+
+        if (textStudioIsActive()) {
+            textStudioApply();
+            this->onClose(nullptr);
+            return;
+        }
+
+        if (!textStudioCreatePreview()) {
+            FLAlertLayer::create(
+                "Text Studio",
+                "Could not create the text preview. Check that a font is imported and the text is not empty.",
+                "OK"
+            )->show();
+
+            return;
+        }
+
+        this->onClose(nullptr);
     }
 
     bool init() {
@@ -155,6 +177,7 @@ protected:
             "FONT LIBRARY",
             "bigFont.fnt"
         );
+
         m_fontLabel->setScale(0.32f);
         m_fontLabel->setPosition({170.f, 195.f});
         m_mainLayer->addChild(m_fontLabel);
@@ -169,16 +192,19 @@ protected:
         m_textInput->setScale(0.8f);
         m_textInput->setMaxCharCount(100);
 
-        m_textInput->setCallback([this](std::string const&) {
-            saveText();
-        });
+        m_textInput->setCallback(
+            [this](std::string const&) {
+                saveText();
+            }
+        );
 
         m_mainLayer->addChild(m_textInput);
 
-        auto savedText = Mod::get()->getSavedValue<std::string>(
-            "text-studio-text",
-            ""
-        );
+        auto savedText =
+            Mod::get()->getSavedValue<std::string>(
+                "text-studio-text",
+                ""
+            );
 
         m_textInput->setString(savedText);
 
@@ -188,9 +214,11 @@ protected:
 
         addButton("PREV", 170.f, 75.f, [this]() {
             auto paths = text_studio::getFontPaths();
+
             if (paths.empty()) return;
 
-            int selected = text_studio::getSelectedFont() - 1;
+            int selected =
+                text_studio::getSelectedFont() - 1;
 
             if (selected < 0) {
                 selected = static_cast<int>(paths.size()) - 1;
@@ -202,9 +230,11 @@ protected:
 
         addButton("NEXT", 275.f, 75.f, [this]() {
             auto paths = text_studio::getFontPaths();
+
             if (paths.empty()) return;
 
-            int selected = text_studio::getSelectedFont() + 1;
+            int selected =
+                text_studio::getSelectedFont() + 1;
 
             if (selected >= static_cast<int>(paths.size())) {
                 selected = 0;
@@ -214,15 +244,31 @@ protected:
             updateFontInfo();
         });
 
+        addButton(
+            textStudioIsActive() ? "APPLY" : "PREVIEW",
+            170.f,
+            39.f,
+            [this]() {
+                onPreviewOrApply();
+            }
+        );
+
         m_status = cocos2d::CCLabelBMFont::create(
             "READY",
             "bigFont.fnt"
         );
-        m_status->setScale(0.27f);
-        m_status->setPosition({170.f, 25.f});
+
+        m_status->setScale(0.25f);
+        m_status->setPosition({170.f, 13.f});
         m_mainLayer->addChild(m_status);
 
         updateFontInfo();
+
+        if (textStudioIsActive()) {
+            m_status->setString(
+                "DRAG POINTS TO DEFORM / APPLY WHEN READY"
+            );
+        }
 
         return true;
     }
