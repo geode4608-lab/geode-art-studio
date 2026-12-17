@@ -39,8 +39,9 @@ namespace {
     double g_boxMaxX = 1.0;
     double g_boxMaxY = 1.0;
 
-    // Bottom-left, bottom-right, top-right, top-left.
-    std::array<TextStudioPoint, 4> g_box = {};
+    // 0-3: corners.
+    // 4-7: bottom, right, top, left.
+    std::array<TextStudioPoint, 8> g_box = {};
     int g_selectedCorner = -1;
 
     TextStudioPoint midpoint(
@@ -571,11 +572,19 @@ namespace {
         g_boxMaxX = std::max(maxX + BOX_PADDING, g_boxMinX + 1.0);
         g_boxMaxY = std::max(maxY + BOX_PADDING, g_boxMinY + 1.0);
 
+        double midX = (g_boxMinX + g_boxMaxX) * 0.5;
+        double midY = (g_boxMinY + g_boxMaxY) * 0.5;
+
         g_box = {{
             {g_boxMinX, g_boxMinY},
             {g_boxMaxX, g_boxMinY},
             {g_boxMaxX, g_boxMaxY},
-            {g_boxMinX, g_boxMaxY}
+            {g_boxMinX, g_boxMaxY},
+
+            {midX, g_boxMinY},
+            {g_boxMaxX, midY},
+            {midX, g_boxMaxY},
+            {g_boxMinX, midY}
         }};
 
         g_selectedCorner = -1;
@@ -585,20 +594,59 @@ namespace {
         double width = std::max(1.0, g_boxMaxX - g_boxMinX);
         double height = std::max(1.0, g_boxMaxY - g_boxMinY);
 
-        double u = (point.x - g_boxMinX) / width;
-        double v = (point.y - g_boxMinY) / height;
+        double u = std::clamp(
+            (point.x - g_boxMinX) / width,
+            0.0,
+            1.0
+        );
 
+        double v = std::clamp(
+            (point.y - g_boxMinY) / height,
+            0.0,
+            1.0
+        );
+
+        // Main transformation from the four corners.
         double w0 = (1.0 - u) * (1.0 - v);
         double w1 = u * (1.0 - v);
         double w2 = u * v;
         double w3 = (1.0 - u) * v;
 
-        return {
+        TextStudioPoint result {
             g_box[0].x * w0 + g_box[1].x * w1 +
                 g_box[2].x * w2 + g_box[3].x * w3,
+
             g_box[0].y * w0 + g_box[1].y * w1 +
                 g_box[2].y * w2 + g_box[3].y * w3
         };
+
+        // Original positions of the four side midpoints.
+        TextStudioPoint originalMidpoints[4] = {
+            {(g_boxMinX + g_boxMaxX) * 0.5, g_boxMinY},
+            {g_boxMaxX, (g_boxMinY + g_boxMaxY) * 0.5},
+            {(g_boxMinX + g_boxMaxX) * 0.5, g_boxMaxY},
+            {g_boxMinX, (g_boxMinY + g_boxMaxY) * 0.5}
+        };
+
+        // Each side handle affects its own side most strongly.
+        double weights[4] = {
+            2.0 * u * (1.0 - u) * (1.0 - v),
+            2.0 * v * (1.0 - v) * u,
+            2.0 * u * (1.0 - u) * v,
+            2.0 * v * (1.0 - v) * (1.0 - u)
+        };
+
+        for (int i = 0; i < 4; ++i) {
+            result.x +=
+                (g_box[i + 4].x - originalMidpoints[i].x) *
+                weights[i];
+
+            result.y +=
+                (g_box[i + 4].y - originalMidpoints[i].y) *
+                weights[i];
+        }
+
+        return result;
     }
 
     void rebuildTransformedGlyphs() {
@@ -624,24 +672,31 @@ namespace {
         auto handleOuter = ccc4f(0.1f, 0.55f, 0.8f, 1.f);
         auto handleInner = ccc4f(1.f, 1.f, 1.f, 1.f);
 
-        for (int i = 0; i < 4; ++i) {
+        // Draw the outline through all eight handles.
+        int order[8] = {
+            0, 4, 1, 5, 2, 6, 3, 7
+        };
+
+        for (int i = 0; i < 8; ++i) {
             drawLine(
                 node,
-                g_box[i],
-                g_box[(i + 1) % 4],
+                g_box[order[i]],
+                g_box[order[(i + 1) % 8]],
                 frameColor,
                 2.4f
             );
         }
 
-        for (auto const& corner : g_box) {
+        // Draw all eight handles.
+        for (auto const& handle : g_box) {
             node->drawDot(
-                ccp(corner.x, corner.y),
+                ccp(handle.x, handle.y),
                 11.f,
                 handleOuter
             );
+
             node->drawDot(
-                ccp(corner.x, corner.y),
+                ccp(handle.x, handle.y),
                 6.5f,
                 handleInner
             );
@@ -897,29 +952,30 @@ bool textStudioBeginEdit(TextStudioPoint point) {
     if (!g_active) return false;
 
     double best = BOX_HANDLE_RADIUS * BOX_HANDLE_RADIUS;
-    int bestCorner = -1;
+    int bestHandle = -1;
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 8; ++i) {
         double d = distanceSquared(point, g_box[i]);
 
         if (d < best) {
             best = d;
-            bestCorner = i;
+            bestHandle = i;
         }
     }
 
-    if (bestCorner < 0) return false;
+    if (bestHandle < 0) return false;
 
-    g_selectedCorner = bestCorner;
+    g_selectedCorner = bestHandle;
     return true;
 }
 
 void textStudioMoveEdit(TextStudioPoint point) {
-    if (!g_active || g_selectedCorner < 0 || g_selectedCorner >= 4) {
+    if (!g_active || g_selectedCorner < 0 || g_selectedCorner >= 8) {
         return;
     }
 
     g_box[static_cast<std::size_t>(g_selectedCorner)] = point;
+
     rebuildTransformedGlyphs();
     textStudioUpdatePreview();
 }
