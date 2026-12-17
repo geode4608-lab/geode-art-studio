@@ -42,22 +42,15 @@ namespace {
     // 0-3: corners.
     // 4-7: bottom, right, top, left.
     std::array<TextStudioPoint, 8> g_box = {};
+    // 8 is the center move handle.
     int g_selectedCorner = -1;
+    TextStudioPoint g_lastEditPoint {};
 
-    TextStudioPoint midpoint(
-        TextStudioPoint const& a,
-        TextStudioPoint const& b
-    ) {
-        return {
-            (a.x + b.x) * 0.5,
-            (a.y + b.y) * 0.5
-        };
+    TextStudioPoint midpoint(TextStudioPoint const& a, TextStudioPoint const& b) {
+        return {(a.x + b.x) * 0.5, (a.y + b.y) * 0.5};
     }
 
-    double distanceSquared(
-        TextStudioPoint const& a,
-        TextStudioPoint const& b
-    ) {
+    double distanceSquared(TextStudioPoint const& a, TextStudioPoint const& b) {
         double x = a.x - b.x;
         double y = a.y - b.y;
         return x * x + y * y;
@@ -70,23 +63,17 @@ namespace {
         double t
     ) {
         double u = 1.0 - t;
-
         return {
             u * u * a.x + 2.0 * u * t * c.x + t * t * b.x,
             u * u * a.y + 2.0 * u * t * c.y + t * t * b.y
         };
     }
 
-    std::vector<TextStudioPoint> sampleContour(
-        TextStudioContour const& contour
-    ) {
+    std::vector<TextStudioPoint> sampleContour(TextStudioContour const& contour) {
         std::vector<TextStudioPoint> out;
-
         auto count = contour.vertices.size();
 
-        if (count < 3 || contour.controls.size() != count) {
-            return out;
-        }
+        if (count < 3 || contour.controls.size() != count) return out;
 
         out.reserve(count * CURVE_STEPS);
 
@@ -95,13 +82,10 @@ namespace {
             auto const& b = contour.vertices[(i + 1) % count];
             auto const& c = contour.controls[i];
 
-            bool curved =
-                i < contour.curved.size() &&
-                contour.curved[i];
+            bool curved = i < contour.curved.size() && contour.curved[i];
 
             for (int step = 0; step < CURVE_STEPS; ++step) {
-                double t =
-                    static_cast<double>(step) / CURVE_STEPS;
+                double t = static_cast<double>(step) / CURVE_STEPS;
 
                 out.push_back(
                     curved
@@ -117,15 +101,12 @@ namespace {
         return out;
     }
 
-    double ringArea(
-        std::vector<TextStudioPoint> const& ring
-    ) {
+    double ringArea(std::vector<TextStudioPoint> const& ring) {
         double area = 0.0;
 
         for (std::size_t i = 0; i < ring.size(); ++i) {
             auto const& a = ring[i];
             auto const& b = ring[(i + 1) % ring.size()];
-
             area += a.x * b.y - b.x * a.y;
         }
 
@@ -137,14 +118,9 @@ namespace {
         std::vector<TextStudioPoint> const& ring
     ) {
         bool inside = false;
-
         if (ring.size() < 3) return false;
 
-        for (
-            std::size_t i = 0, j = ring.size() - 1;
-            i < ring.size();
-            j = i++
-        ) {
+        for (std::size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
             auto const& a = ring[i];
             auto const& b = ring[j];
 
@@ -163,9 +139,7 @@ namespace {
         return inside;
     }
 
-    std::vector<TextTriangle> triangulateGlyph(
-        TextStudioGlyphShape const& glyph
-    ) {
+    std::vector<TextTriangle> triangulateGlyph(TextStudioGlyphShape const& glyph) {
         std::vector<TextTriangle> triangles;
         std::vector<std::vector<TextStudioPoint>> rings;
 
@@ -174,10 +148,7 @@ namespace {
         for (auto const& contour : glyph.contours) {
             auto ring = sampleContour(contour);
 
-            if (
-                ring.size() >= 3 &&
-                std::abs(ringArea(ring)) > 0.001
-            ) {
+            if (ring.size() >= 3 && std::abs(ringArea(ring)) > 0.001) {
                 rings.push_back(std::move(ring));
             }
         }
@@ -193,18 +164,13 @@ namespace {
         }
 
         for (std::size_t i = 0; i < rings.size(); ++i) {
-            double smallest =
-                std::numeric_limits<double>::max();
-
+            double smallest = std::numeric_limits<double>::max();
             auto probe = rings[i].front();
 
             for (std::size_t j = 0; j < rings.size(); ++j) {
                 if (i == j || areas[j] <= areas[i]) continue;
 
-                if (
-                    pointInRing(probe, rings[j]) &&
-                    areas[j] < smallest
-                ) {
+                if (pointInRing(probe, rings[j]) && areas[j] < smallest) {
                     smallest = areas[j];
                     parent[i] = static_cast<int>(j);
                 }
@@ -215,10 +181,7 @@ namespace {
             int p = parent[i];
             int guard = 0;
 
-            while (
-                p >= 0 &&
-                guard++ < static_cast<int>(rings.size())
-            ) {
+            while (p >= 0 && guard++ < static_cast<int>(rings.size())) {
                 depth[i]++;
                 p = parent[static_cast<std::size_t>(p)];
             }
@@ -234,7 +197,6 @@ namespace {
 
             auto appendRing = [&](std::size_t index) {
                 std::vector<EarPoint> earRing;
-
                 earRing.reserve(rings[index].size());
 
                 for (auto const& p : rings[index]) {
@@ -256,14 +218,9 @@ namespace {
                 }
             }
 
-            auto indices =
-                mapbox::earcut<std::uint32_t>(polygon);
+            auto indices = mapbox::earcut<std::uint32_t>(polygon);
 
-            for (
-                std::size_t i = 0;
-                i + 2 < indices.size();
-                i += 3
-            ) {
+            for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
                 if (
                     indices[i] >= flattened.size() ||
                     indices[i + 1] >= flattened.size() ||
@@ -272,25 +229,32 @@ namespace {
                     continue;
                 }
 
-                triangles.push_back({{
-                    flattened[indices[i]],
-                    flattened[indices[i + 1]],
-                    flattened[indices[i + 2]]
-                }});
+                auto const& a = flattened[indices[i]];
+                auto const& b = flattened[indices[i + 1]];
+                auto const& c = flattened[indices[i + 2]];
+
+                // Remove only microscopic triangles.
+                // Keep the original curve sampling detail.
+                double twiceArea = std::abs(
+                    (b.x - a.x) * (c.y - a.y) -
+                    (b.y - a.y) * (c.x - a.x)
+                );
+
+                constexpr double MIN_TRIANGLE_AREA = 1.25;
+                if (twiceArea * 0.5 < MIN_TRIANGLE_AREA) continue;
+
+                triangles.push_back({{a, b, c}});
             }
         }
 
         return triangles;
     }
 
-    std::vector<std::uint32_t> decodeUTF8(
-        std::string const& text
-    ) {
+    std::vector<std::uint32_t> decodeUTF8(std::string const& text) {
         std::vector<std::uint32_t> out;
 
         for (std::size_t i = 0; i < text.size();) {
-            unsigned char c =
-                static_cast<unsigned char>(text[i]);
+            unsigned char c = static_cast<unsigned char>(text[i]);
 
             std::uint32_t value = 0;
             std::size_t length = 1;
@@ -319,8 +283,7 @@ namespace {
             bool valid = true;
 
             for (std::size_t j = 1; j < length; ++j) {
-                unsigned char next =
-                    static_cast<unsigned char>(text[i + j]);
+                unsigned char next = static_cast<unsigned char>(text[i + j]);
 
                 if ((next & 0xC0) != 0x80) {
                     valid = false;
@@ -347,19 +310,14 @@ namespace {
         auto editor = LevelEditorLayer::get();
         auto ui = EditorUI::get();
 
-        if (!editor || !editor->m_objectLayer || !ui) {
-            return false;
-        }
+        if (!editor || !editor->m_objectLayer || !ui) return false;
 
         auto size = ui->getContentSize();
-
         auto world = ui->convertToWorldSpace(
             ccp(size.width * 0.5f, size.height * 0.5f)
         );
 
-        auto local =
-            editor->m_objectLayer->convertToNodeSpace(world);
-
+        auto local = editor->m_objectLayer->convertToNodeSpace(world);
         origin = {local.x, local.y};
 
         return true;
@@ -374,34 +332,24 @@ namespace {
 
         auto codepoints = decodeUTF8(sourceText);
 
-        if (codepoints.empty()) return false;
-        if (font.meta_data.unitsPerEm == 0) return false;
+        if (codepoints.empty() || font.meta_data.unitsPerEm == 0) return false;
 
         std::vector<std::vector<std::uint32_t>> lines(1);
 
         for (auto cp : codepoints) {
-            if (cp == '\n') {
-                lines.emplace_back();
-            }
-            else {
-                lines.back().push_back(cp);
-            }
+            if (cp == '\n') lines.emplace_back();
+            else lines.back().push_back(cp);
         }
 
         std::vector<double> lineWidths(lines.size(), 0.0);
 
         for (std::size_t line = 0; line < lines.size(); ++line) {
             double cursor = 0.0;
-
             TTFFontParser::Glyph const* previous = nullptr;
 
             for (auto cp : lines[line]) {
                 auto it = font.glyphs.find(cp);
-
-                if (it == font.glyphs.end()) {
-                    it = font.glyphs.find('?');
-                }
-
+                if (it == font.glyphs.end()) it = font.glyphs.find('?');
                 if (it == font.glyphs.end()) continue;
 
                 auto const& glyph = it->second;
@@ -426,12 +374,9 @@ namespace {
             font.meta_data.Descender +
             font.meta_data.LineGap;
 
-        if (lineHeight <= 0.0) {
-            lineHeight = font.meta_data.unitsPerEm;
-        }
+        if (lineHeight <= 0.0) lineHeight = font.meta_data.unitsPerEm;
 
-        double totalHeight =
-            lineHeight * static_cast<double>(lines.size() - 1);
+        double totalHeight = lineHeight * static_cast<double>(lines.size() - 1);
 
         for (std::size_t line = 0; line < lines.size(); ++line) {
             double cursor = -lineWidths[line] * 0.5;
@@ -444,11 +389,7 @@ namespace {
 
             for (auto cp : lines[line]) {
                 auto it = font.glyphs.find(cp);
-
-                if (it == font.glyphs.end()) {
-                    it = font.glyphs.find('?');
-                }
-
+                if (it == font.glyphs.end()) it = font.glyphs.find('?');
                 if (it == font.glyphs.end()) continue;
 
                 auto const& glyph = it->second;
@@ -468,39 +409,29 @@ namespace {
 
                     for (auto const& curve : path.geometry) {
                         TextStudioPoint a {
-                            origin.x +
-                                (cursor + curve.p0.x) * FONT_SCALE,
-                            origin.y +
-                                (baseline + curve.p0.y) * FONT_SCALE
+                            origin.x + (cursor + curve.p0.x) * FONT_SCALE,
+                            origin.y + (baseline + curve.p0.y) * FONT_SCALE
                         };
 
                         TextStudioPoint b {
-                            origin.x +
-                                (cursor + curve.p1.x) * FONT_SCALE,
-                            origin.y +
-                                (baseline + curve.p1.y) * FONT_SCALE
+                            origin.x + (cursor + curve.p1.x) * FONT_SCALE,
+                            origin.y + (baseline + curve.p1.y) * FONT_SCALE
                         };
 
                         TextStudioPoint c {
-                            origin.x +
-                                (cursor + curve.c.x) * FONT_SCALE,
-                            origin.y +
-                                (baseline + curve.c.y) * FONT_SCALE
+                            origin.x + (cursor + curve.c.x) * FONT_SCALE,
+                            origin.y + (baseline + curve.c.y) * FONT_SCALE
                         };
 
                         contour.vertices.push_back(a);
-
                         contour.controls.push_back(
                             curve.is_curve ? c : midpoint(a, b)
                         );
-
                         contour.curved.push_back(curve.is_curve);
                     }
 
                     if (contour.vertices.size() >= 3) {
-                        shaped.contours.push_back(
-                            std::move(contour)
-                        );
+                        shaped.contours.push_back(std::move(contour));
                     }
                 }
 
@@ -523,12 +454,7 @@ namespace {
         ccColor4F color,
         float width = 1.5f
     ) {
-        node->drawSegment(
-            ccp(a.x, a.y),
-            ccp(b.x, b.y),
-            width,
-            color
-        );
+        node->drawSegment(ccp(a.x, a.y), ccp(b.x, b.y), width, color);
     }
 
     void initializeTransformBox() {
@@ -580,7 +506,6 @@ namespace {
             {g_boxMaxX, g_boxMinY},
             {g_boxMaxX, g_boxMaxY},
             {g_boxMinX, g_boxMaxY},
-
             {midX, g_boxMinY},
             {g_boxMaxX, midY},
             {midX, g_boxMaxY},
@@ -594,19 +519,9 @@ namespace {
         double width = std::max(1.0, g_boxMaxX - g_boxMinX);
         double height = std::max(1.0, g_boxMaxY - g_boxMinY);
 
-        double u = std::clamp(
-            (point.x - g_boxMinX) / width,
-            0.0,
-            1.0
-        );
+        double u = std::clamp((point.x - g_boxMinX) / width, 0.0, 1.0);
+        double v = std::clamp((point.y - g_boxMinY) / height, 0.0, 1.0);
 
-        double v = std::clamp(
-            (point.y - g_boxMinY) / height,
-            0.0,
-            1.0
-        );
-
-        // Main transformation from the four corners.
         double w0 = (1.0 - u) * (1.0 - v);
         double w1 = u * (1.0 - v);
         double w2 = u * v;
@@ -615,12 +530,10 @@ namespace {
         TextStudioPoint result {
             g_box[0].x * w0 + g_box[1].x * w1 +
                 g_box[2].x * w2 + g_box[3].x * w3,
-
             g_box[0].y * w0 + g_box[1].y * w1 +
                 g_box[2].y * w2 + g_box[3].y * w3
         };
 
-        // Original positions of the four side midpoints.
         TextStudioPoint originalMidpoints[4] = {
             {(g_boxMinX + g_boxMaxX) * 0.5, g_boxMinY},
             {g_boxMaxX, (g_boxMinY + g_boxMaxY) * 0.5},
@@ -628,7 +541,6 @@ namespace {
             {g_boxMinX, (g_boxMinY + g_boxMaxY) * 0.5}
         };
 
-        // Each side handle affects its own side most strongly.
         double weights[4] = {
             2.0 * u * (1.0 - u) * (1.0 - v),
             2.0 * v * (1.0 - v) * u,
@@ -637,13 +549,8 @@ namespace {
         };
 
         for (int i = 0; i < 4; ++i) {
-            result.x +=
-                (g_box[i + 4].x - originalMidpoints[i].x) *
-                weights[i];
-
-            result.y +=
-                (g_box[i + 4].y - originalMidpoints[i].y) *
-                weights[i];
+            result.x += (g_box[i + 4].x - originalMidpoints[i].x) * weights[i];
+            result.y += (g_box[i + 4].y - originalMidpoints[i].y) * weights[i];
         }
 
         return result;
@@ -654,15 +561,17 @@ namespace {
 
         for (auto& glyph : g_glyphs) {
             for (auto& contour : glyph.contours) {
-                for (auto& point : contour.vertices) {
-                    point = transformPoint(point);
-                }
-
-                for (auto& point : contour.controls) {
-                    point = transformPoint(point);
-                }
+                for (auto& point : contour.vertices) point = transformPoint(point);
+                for (auto& point : contour.controls) point = transformPoint(point);
             }
         }
+    }
+
+    TextStudioPoint getBoxCenter() {
+        return {
+            (g_box[0].x + g_box[1].x + g_box[2].x + g_box[3].x) * 0.25,
+            (g_box[0].y + g_box[1].y + g_box[2].y + g_box[3].y) * 0.25
+        };
     }
 
     void drawTransformBox(CCDrawNode* node) {
@@ -672,10 +581,7 @@ namespace {
         auto handleOuter = ccc4f(0.1f, 0.55f, 0.8f, 1.f);
         auto handleInner = ccc4f(1.f, 1.f, 1.f, 1.f);
 
-        // Draw the outline through all eight handles.
-        int order[8] = {
-            0, 4, 1, 5, 2, 6, 3, 7
-        };
+        int order[8] = {0, 4, 1, 5, 2, 6, 3, 7};
 
         for (int i = 0; i < 8; ++i) {
             drawLine(
@@ -687,20 +593,16 @@ namespace {
             );
         }
 
-        // Draw all eight handles.
         for (auto const& handle : g_box) {
-            node->drawDot(
-                ccp(handle.x, handle.y),
-                11.f,
-                handleOuter
-            );
-
-            node->drawDot(
-                ccp(handle.x, handle.y),
-                6.5f,
-                handleInner
-            );
+            node->drawDot(ccp(handle.x, handle.y), 11.f, handleOuter);
+            node->drawDot(ccp(handle.x, handle.y), 6.5f, handleInner);
         }
+
+        // Center handle: drag it to move the complete text.
+        auto center = getBoxCenter();
+        node->drawDot(ccp(center.x, center.y), 15.f, ccc4f(0.05f, 0.35f, 0.65f, 1.f));
+        node->drawDot(ccp(center.x, center.y), 9.f, ccc4f(1.f, 1.f, 1.f, 1.f));
+        node->drawDot(ccp(center.x, center.y), 4.f, ccc4f(0.05f, 0.55f, 0.9f, 1.f));
     }
 }
 
@@ -775,7 +677,6 @@ bool textStudioCreatePreview() {
     if (!bytesResult) return false;
 
     auto bytes = std::move(bytesResult).unwrap();
-
     if (bytes.empty()) return false;
 
     TTFFontParser::FontData font;
@@ -790,18 +691,13 @@ bool textStudioCreatePreview() {
     }
 
     TextStudioPoint origin;
-
     if (!getEditorOrigin(origin)) return false;
-
     if (!buildGlyphShapes(font, text, origin)) return false;
 
     initializeTransformBox();
 
     auto editor = LevelEditorLayer::get();
-
-    if (!editor || !editor->m_objectLayer) {
-        return false;
-    }
+    if (!editor || !editor->m_objectLayer) return false;
 
     if (g_preview) {
         g_preview->removeFromParentAndCleanup(true);
@@ -809,7 +705,6 @@ bool textStudioCreatePreview() {
     }
 
     g_preview = CCDrawNode::create();
-
     if (!g_preview) return false;
 
     editor->m_objectLayer->addChild(g_preview, 1000002);
@@ -818,7 +713,6 @@ bool textStudioCreatePreview() {
     g_selectedCorner = -1;
 
     textStudioUpdatePreview();
-
     return true;
 }
 
@@ -826,22 +720,15 @@ void textStudioApply() {
     if (!g_active) return;
 
     auto editor = LevelEditorLayer::get();
-
     if (!editor || !editor->m_objectLayer) return;
 
     auto objects = CCArray::create();
-
     if (!objects) return;
 
     int colorID = 0;
-
     auto ui = EditorUI::get();
 
-    if (
-        ui &&
-        ui->m_selectedObject &&
-        ui->m_selectedObject->m_baseColor
-    ) {
+    if (ui && ui->m_selectedObject && ui->m_selectedObject->m_baseColor) {
         colorID = ui->m_selectedObject->m_baseColor->m_colorID;
     }
 
@@ -869,33 +756,19 @@ void textStudioApply() {
                 static_cast<float>((p2.y + p3.y) * 0.5)
             );
 
-            auto object = editor->createObject(
-                693,
-                position,
-                false
-            );
-
+            auto object = editor->createObject(693, position, false);
             if (!object) continue;
 
             object->setRotationX(
-                static_cast<float>(
-                    std::atan2(jx, jy) * 180.0 / PI
-                )
+                static_cast<float>(std::atan2(jx, jy) * 180.0 / PI)
             );
 
             object->setRotationY(
-                static_cast<float>(
-                    std::atan2(-iy, ix) * 180.0 / PI
-                )
+                static_cast<float>(std::atan2(-iy, ix) * 180.0 / PI)
             );
 
-            object->updateCustomScaleX(
-                static_cast<float>(sx)
-            );
-
-            object->updateCustomScaleY(
-                static_cast<float>(sy)
-            );
+            object->updateCustomScaleX(static_cast<float>(sx));
+            object->updateCustomScaleY(static_cast<float>(sy));
 
             if (object->m_baseColor) {
                 object->m_baseColor->m_colorID = colorID;
@@ -925,10 +798,7 @@ void textStudioApply() {
 
         if (editor->m_undoObjects) {
             editor->m_undoObjects->addObject(
-                UndoObject::createWithArray(
-                    objects,
-                    UndoCommand::Paste
-                )
+                UndoObject::createWithArray(objects, UndoCommand::Paste)
             );
         }
     }
@@ -951,6 +821,16 @@ void textStudioCancel() {
 bool textStudioBeginEdit(TextStudioPoint point) {
     if (!g_active) return false;
 
+    // Center handle gets priority for whole-text movement.
+    auto center = getBoxCenter();
+    double centerRadius = BOX_HANDLE_RADIUS * BOX_HANDLE_RADIUS * 1.8;
+
+    if (distanceSquared(point, center) <= centerRadius) {
+        g_selectedCorner = 8;
+        g_lastEditPoint = point;
+        return true;
+    }
+
     double best = BOX_HANDLE_RADIUS * BOX_HANDLE_RADIUS;
     int bestHandle = -1;
 
@@ -966,15 +846,31 @@ bool textStudioBeginEdit(TextStudioPoint point) {
     if (bestHandle < 0) return false;
 
     g_selectedCorner = bestHandle;
+    g_lastEditPoint = point;
     return true;
 }
 
 void textStudioMoveEdit(TextStudioPoint point) {
-    if (!g_active || g_selectedCorner < 0 || g_selectedCorner >= 8) {
+    if (!g_active || g_selectedCorner < 0 || g_selectedCorner > 8) {
         return;
     }
 
-    g_box[static_cast<std::size_t>(g_selectedCorner)] = point;
+    if (g_selectedCorner == 8) {
+        // Move every box handle by the same amount.
+        double dx = point.x - g_lastEditPoint.x;
+        double dy = point.y - g_lastEditPoint.y;
+
+        for (auto& handle : g_box) {
+            handle.x += dx;
+            handle.y += dy;
+        }
+
+        g_lastEditPoint = point;
+    }
+    else {
+        // Preserve the existing eight-point warp behavior.
+        g_box[static_cast<std::size_t>(g_selectedCorner)] = point;
+    }
 
     rebuildTransformedGlyphs();
     textStudioUpdatePreview();
