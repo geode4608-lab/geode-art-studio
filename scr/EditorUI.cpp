@@ -833,7 +833,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         tabNode->setID("allium-plus-tab-bar");
 
         
-auto icon = CCSprite::create(
+CCNode* icon = CCSprite::create(
     "allium-plus-tab.png"_spr
 );
 
