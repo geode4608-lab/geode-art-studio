@@ -26,33 +26,10 @@ std::mt19937 g_brushRandom{
 CCSprite* g_brushButtonBackground = nullptr;
 CCDrawNode* g_brushPreviewNode = nullptr;
 
-bool g_layoutBrushActive = false;
-CCSprite* g_layoutBrushButtonBackground = nullptr;
-
-std::string g_layoutBlockTemplate;
-std::string g_layoutSlopeTemplate;
-
-float g_layoutSlopeBaseRotation = 0.f;
-
-float g_layoutBlockOffsetX = 0.f;
-float g_layoutBlockOffsetY = 0.f;
-float g_layoutSlopeOffsetX = 0.f;
-float g_layoutSlopeOffsetY = 0.f;
-
 
 // --------------------------------------------------
-// ВИЗУАЛ КНОПОК
+// ВИЗУАЛ КНОПКИ OBJECT BRUSH
 // --------------------------------------------------
-
-void updateLayoutBrushButtonVisual() {
-    if (!g_layoutBrushButtonBackground) return;
-
-    g_layoutBrushButtonBackground->setColor(
-        g_layoutBrushActive
-            ? ccc3(75, 75, 75)
-            : ccc3(155, 220, 255)
-    );
-}
 
 void updateBrushButtonVisual() {
     if (!g_brushButtonBackground) return;
@@ -68,55 +45,6 @@ void clearGlobalBrushPreview() {
     if (g_brushPreviewNode) {
         g_brushPreviewNode->clear();
     }
-}
-
-
-// --------------------------------------------------
-// ЗАГРУЗКА LAYOUT BRUSH
-// --------------------------------------------------
-
-void loadLayoutBrushTemplates() {
-    g_layoutBlockTemplate =
-        Mod::get()->getSavedValue<std::string>(
-            "layout-brush-block-template",
-            ""
-        );
-
-    g_layoutSlopeTemplate =
-        Mod::get()->getSavedValue<std::string>(
-            "layout-brush-slope-template",
-            ""
-        );
-
-    g_layoutSlopeBaseRotation =
-        Mod::get()->getSavedValue<float>(
-            "layout-brush-slope-rotation",
-            0.f
-        );
-
-    g_layoutBlockOffsetX =
-        Mod::get()->getSavedValue<float>(
-            "layout-brush-block-offset-x",
-            0.f
-        );
-
-    g_layoutBlockOffsetY =
-        Mod::get()->getSavedValue<float>(
-            "layout-brush-block-offset-y",
-            0.f
-        );
-
-    g_layoutSlopeOffsetX =
-        Mod::get()->getSavedValue<float>(
-            "layout-brush-slope-offset-x",
-            0.f
-        );
-
-    g_layoutSlopeOffsetY =
-        Mod::get()->getSavedValue<float>(
-            "layout-brush-slope-offset-y",
-            0.f
-        );
 }
 
 
@@ -402,58 +330,6 @@ std::string normalizeBrushObject(
         else if (parts[i] == "108") {
             parts[i + 1] = "0";
         }
-    }
-
-    std::string result;
-
-    for (size_t i = 0; i < parts.size(); ++i) {
-        if (i) result += ",";
-
-        result += parts[i];
-    }
-
-    return result;
-}
-
-
-// --------------------------------------------------
-// ИЗМЕНЕНИЕ ПОВОРОТА ОБЪЕКТА
-// --------------------------------------------------
-
-std::string setLayoutObjectRotation(
-    std::string const& source,
-    float rotation
-) {
-    std::vector<std::string> parts;
-
-    std::stringstream stream(source);
-    std::string part;
-
-    while (std::getline(stream, part, ',')) {
-        parts.push_back(part);
-    }
-
-    bool foundRotation = false;
-
-    for (
-        size_t i = 0;
-        i + 1 < parts.size();
-        i += 2
-    ) {
-        if (parts[i] == "6") {
-            parts[i + 1] =
-                fmt::format("{:.3f}", rotation);
-
-            foundRotation = true;
-        }
-    }
-
-    if (!foundRotation) {
-        parts.push_back("6");
-
-        parts.push_back(
-            fmt::format("{:.3f}", rotation)
-        );
     }
 
     std::string result;
