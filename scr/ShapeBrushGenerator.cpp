@@ -54,6 +54,8 @@ std::string changeObjectValues(
         parts.push_back(part);
     }
 
+    bool hasRotation = false;
+
     for (size_t i = 0; i + 1 < parts.size(); i += 2) {
         try {
             if (parts[i] == "2") {
@@ -63,6 +65,7 @@ std::string changeObjectValues(
                 parts[i + 1] = fmt::format("{:.3f}", position.y);
             }
             else if (parts[i] == "6") {
+                hasRotation = true;
                 float old = std::stof(parts[i + 1]);
                 parts[i + 1] = fmt::format("{:.3f}", old + angle);
             }
@@ -81,6 +84,10 @@ std::string changeObjectValues(
     for (size_t i = 0; i < parts.size(); i++) {
         if (i) result += ",";
         result += parts[i];
+    }
+
+    if (!hasRotation && std::abs(angle) > 0.001f) {
+        result += fmt::format(",6,{:.3f}", angle);
     }
 
     return result;
@@ -222,6 +229,48 @@ bool loadStoredSet(int index, StoredBrushSet& result) {
     return !result.objects.empty() && !result.groups.empty();
 }
 
+float nearestTangentAngle(
+    ShapePoint const& point,
+    std::vector<ShapePoint> const& polygon
+) {
+    double bestDistance = 1e100;
+    float bestAngle = 0.f;
+
+    for (size_t i = 0; i < polygon.size(); ++i) {
+        auto const& a = polygon[i];
+        auto const& b = polygon[(i + 1) % polygon.size()];
+
+        double dx = b.x - a.x;
+        double dy = b.y - a.y;
+        double lengthSquared = dx * dx + dy * dy;
+
+        if (lengthSquared < 0.000001) continue;
+
+        double t = (
+            (point.x - a.x) * dx +
+            (point.y - a.y) * dy
+        ) / lengthSquared;
+
+        t = std::clamp(t, 0.0, 1.0);
+
+        double closestX = a.x + dx * t;
+        double closestY = a.y + dy * t;
+        double distanceX = point.x - closestX;
+        double distanceY = point.y - closestY;
+        double distanceSquared =
+            distanceX * distanceX + distanceY * distanceY;
+
+        if (distanceSquared < bestDistance) {
+            bestDistance = distanceSquared;
+            bestAngle = static_cast<float>(
+                std::atan2(dy, dx) * 180.0 / PI
+            );
+        }
+    }
+
+    return bestAngle;
+}
+
 std::vector<Placement> makeInsidePlacements(
     std::vector<ShapePoint> const& polygon,
     float spacing
@@ -250,7 +299,6 @@ std::vector<Placement> makeInsidePlacements(
          y <= maxY;
          y += spacing, row++) {
 
-        // Смещаем чётные ряды, чтобы заполнение выглядело плотнее.
         double rowOffset = (row % 2) ? spacing * 0.5 : 0.0;
 
         for (double x = minX + spacing * 0.5 + rowOffset;
@@ -269,7 +317,7 @@ std::vector<Placement> makeInsidePlacements(
                         static_cast<float>(x),
                         static_cast<float>(y)
                     ),
-                    0.f
+                    nearestTangentAngle(point, polygon)
                 });
             }
         }
@@ -516,8 +564,6 @@ bool shapeBrushGenerate() {
 
     if (allObjectData.empty()) return false;
 
-    // Один вызов вставки для всей фигуры.
-    // pasteObjects создаёт общую запись Undo для вставленного массива.
     ui->pasteObjects(allObjectData, false, false);
 
     log::info(
