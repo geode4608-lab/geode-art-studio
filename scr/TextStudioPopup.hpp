@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include "TextStudioCore.hpp"
@@ -10,6 +11,8 @@
 
 #include <functional>
 #include <optional>
+#include <string>
+#include <vector>
 
 using namespace geode::prelude;
 
@@ -99,6 +102,35 @@ protected:
         );
     }
 
+    bool hasUsableBrushSet() {
+        auto names =
+            Mod::get()->getSavedValue<std::vector<std::string>>(
+                "brush-set-names",
+                {}
+            );
+
+        for (int index : g_textStudioBrushSelectedSets) {
+            if (
+                index < 0 ||
+                index >= static_cast<int>(names.size())
+            ) {
+                continue;
+            }
+
+            auto objects =
+                Mod::get()->getSavedValue<std::vector<std::string>>(
+                    fmt::format("brush-set-data-{}", index),
+                    {}
+                );
+
+            if (!objects.empty()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     void openFontPicker() {
         saveText();
         this->onClose(nullptr);
@@ -160,7 +192,9 @@ protected:
         saveText();
 
         if (textStudioIsActive()) {
-            if (!g_textStudioBrushSelectedSets.empty()) {
+            // Use Brush Sets only when at least one selected set
+            // actually exists and contains saved objects.
+            if (hasUsableBrushSet()) {
                 if (!textStudioBrushGenerate()) {
                     FLAlertLayer::create(
                         "TEXT STUDIO",
@@ -172,6 +206,8 @@ protected:
                 }
             }
             else {
+                // No usable Brush Set selected:
+                // preserve the original polygon generation.
                 textStudioApply();
             }
 
