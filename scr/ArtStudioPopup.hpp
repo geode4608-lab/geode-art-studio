@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include "ArtStudioCore.hpp"
@@ -423,7 +424,7 @@ protected:
                 : object->getPositionY();
         };
 
-        if (g_settings.useGradient && g_settings.positionMode) {
+        if (g_settings.positionMode) {
             std::stable_sort(
                 objects.begin(),
                 objects.end(),
@@ -441,7 +442,8 @@ protected:
         }
 
         std::uniform_real_distribution<float> rotationDist(
-            -g_settings.rotation, g_settings.rotation
+            -g_settings.rotation,
+            g_settings.rotation
         );
 
         std::uniform_real_distribution<float> scaleDist(
@@ -450,7 +452,8 @@ protected:
         );
 
         std::uniform_real_distribution<float> hueDist(
-            -g_settings.hue, g_settings.hue
+            -g_settings.hue,
+            g_settings.hue
         );
 
         std::uniform_real_distribution<float> saturationDist(
@@ -486,16 +489,93 @@ protected:
             }
         }
 
+        auto lerp = [](float a, float b, float t) {
+            return a + (b - a) * t;
+        };
+
         for (int i = 0; i < total; i++) {
             auto object = objects[i];
             if (!object) continue;
 
-            // Обычное вращение объекта, не Warp Rotation.
-            object->setRotation(
-                object->getRotation() + rotationDist(m_random)
-            );
+            float t = total <= 1
+                ? 0.f
+                : static_cast<float>(i) /
+                    static_cast<float>(total - 1);
 
-            float scaleFactor = scaleDist(m_random);
+            if (g_settings.positionMode && maxAxis > minAxis) {
+                t = (getAxisPosition(object) - minAxis) /
+                    (maxAxis - minAxis);
+            }
+
+            if (reversed) {
+                t = 1.f - t;
+            }
+
+            // ----------------------------------
+            // ЧИСЛОВЫЕ ПАРАМЕТРЫ
+            // ----------------------------------
+
+            float rotationOffset;
+            float scaleFactor;
+            float hueOffset;
+            float saturationFactor;
+            float brightnessFactor;
+            float opacityFactor;
+
+            if (g_settings.useParameterGradient) {
+                // Плавное изменение от минимального
+                // значения к максимальному.
+
+                rotationOffset = lerp(
+                    -g_settings.rotation,
+                    g_settings.rotation,
+                    t
+                );
+
+                scaleFactor = lerp(
+                    (100.f - g_settings.scale) / 100.f,
+                    (100.f + g_settings.scale) / 100.f,
+                    t
+                );
+
+                hueOffset = lerp(
+                    -g_settings.hue,
+                    g_settings.hue,
+                    t
+                );
+
+                saturationFactor = lerp(
+                    (100.f - g_settings.saturation) / 100.f,
+                    (100.f + g_settings.saturation) / 100.f,
+                    t
+                );
+
+                brightnessFactor = lerp(
+                    (100.f - g_settings.brightness) / 100.f,
+                    (100.f + g_settings.brightness) / 100.f,
+                    t
+                );
+
+                opacityFactor = lerp(
+                    (100.f - g_settings.opacity) / 100.f,
+                    (100.f + g_settings.opacity) / 100.f,
+                    t
+                );
+            }
+            else {
+                // Старый случайный режим.
+
+                rotationOffset = rotationDist(m_random);
+                scaleFactor = scaleDist(m_random);
+                hueOffset = hueDist(m_random);
+                saturationFactor = saturationDist(m_random);
+                brightnessFactor = brightnessDist(m_random);
+                opacityFactor = opacityDist(m_random);
+            }
+
+            object->setRotation(
+                object->getRotation() + rotationOffset
+            );
 
             object->updateCustomScaleX(
                 object->getScaleX() * scaleFactor
@@ -505,19 +585,9 @@ protected:
                 object->getScaleY() * scaleFactor
             );
 
-            float t = total <= 1
-                ? 0.f
-                : static_cast<float>(i) / static_cast<float>(total - 1);
-
-            if (g_settings.useGradient && g_settings.positionMode &&
-                maxAxis > minAxis) {
-                t = (getAxisPosition(object) - minAxis) /
-                    (maxAxis - minAxis);
-            }
-
-            if (reversed) {
-                t = 1.f - t;
-            }
+            // ----------------------------------
+            // ГРАДИЕНТ ЦВЕТА
+            // ----------------------------------
 
             auto baseColor = g_settings.useGradient
                 ? interpolateColor(g_settings.color1, g_settings.color2, t)
@@ -529,14 +599,16 @@ protected:
 
             auto finalColor = adjustColor(
                 baseColor,
-                hueDist(m_random),
-                saturationDist(m_random),
-                brightnessDist(m_random)
+                hueOffset,
+                saturationFactor,
+                brightnessFactor
             );
 
-            float opacity = opacityDist(m_random);
-
-            applySelectedColor(object, finalColor, opacity);
+            applySelectedColor(
+                object,
+                finalColor,
+                opacityFactor
+            );
 
             applied++;
         }
@@ -665,7 +737,7 @@ protected:
             );
         }, 0.20f);
 
-        addLabel("GRADIENT", 100.f, 88.f);
+        addLabel("COLOR GRADIENT", 100.f, 88.f);
 
         auto gradientCheck = CCLabelBMFont::create(
             g_settings.useGradient ? "[x]" : "[ ]",
@@ -708,6 +780,28 @@ protected:
                 directions[g_settings.gradientDirection]
             );
         }, 0.18f);
+
+        // Новый переключатель градиента параметров.
+
+        addLabel("PARAM GRADIENT", 110.f, 58.f);
+
+        auto parameterGradientCheck = CCLabelBMFont::create(
+            g_settings.useParameterGradient ? "[x]" : "[ ]",
+            "bigFont.fnt"
+        );
+
+        parameterGradientCheck->setScale(0.30f);
+        parameterGradientCheck->setPosition({220.f, 58.f});
+        m_mainLayer->addChild(parameterGradientCheck);
+
+        addButton("TOGGLE", 285.f, 58.f, [parameterGradientCheck]() {
+            g_settings.useParameterGradient =
+                !g_settings.useParameterGradient;
+
+            parameterGradientCheck->setString(
+                g_settings.useParameterGradient ? "[x]" : "[ ]"
+            );
+        }, 0.19f);
 
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
         m_status->setScale(0.25f);
