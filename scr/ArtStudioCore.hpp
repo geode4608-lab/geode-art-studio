@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <Geode/Geode.hpp>
@@ -35,6 +36,9 @@ struct ArtStudioSettings {
     bool positionMode = false;
     bool useGradient = true;
 
+    // Градиент числовых параметров.
+    bool useParameterGradient = false;
+
     // 0 = слева направо
     // 1 = справа налево
     // 2 = снизу вверх
@@ -59,10 +63,8 @@ struct ArtStudioHSV {
     float v = 0.f;
 };
 
-// Настройки
 extern ArtStudioSettings g_settings;
 
-// Object Brush
 extern std::vector<std::string> g_brushSetNames;
 extern std::vector<std::string> g_brushSetData;
 extern std::vector<int> g_brushSetLinks;
@@ -78,7 +80,6 @@ extern std::mt19937 g_brushRandom;
 extern CCSprite* g_brushButtonBackground;
 extern CCDrawNode* g_brushPreviewNode;
 
-// Общие функции
 void updateBrushButtonVisual();
 void clearGlobalBrushPreview();
 
