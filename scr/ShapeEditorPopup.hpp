@@ -1,0 +1,118 @@
+
+#pragma once
+
+#include "ArtStudioCore.hpp"
+#include "ShapeEditorCore.hpp"
+
+class ShapeEditorPopup : public geode::Popup {
+protected:
+    CCLabelBMFont* m_status = nullptr;
+
+    void addButton(
+        const char* text,
+        float x,
+        float y,
+        std::function<void()> callback
+    ) {
+        auto menu = CCMenu::create();
+        menu->setPosition({x, y});
+
+        auto sprite = ButtonSprite::create(
+            text, 80, 0, 0.35f, false,
+            "bigFont.fnt", "GJ_button_01.png", 0.f
+        );
+
+        auto button = CCMenuItemExt::createSpriteExtra(
+            sprite,
+            [callback](CCMenuItemSpriteExtra*) {
+                callback();
+            }
+        );
+
+        menu->addChild(button);
+        m_mainLayer->addChild(menu);
+    }
+
+    void updateStatus() {
+        if (!m_status) return;
+
+        if (g_shapeEditorActive) {
+            m_status->setString(
+                fmt::format(
+                    "DRAWING: {} POINTS",
+                    g_shapePolygon.vertices.size()
+                ).c_str()
+            );
+        }
+        else if (g_shapePolygon.closed) {
+            m_status->setString("SHAPE CLOSED");
+        }
+        else {
+            m_status->setString(
+                fmt::format(
+                    "POINTS: {}",
+                    g_shapePolygon.vertices.size()
+                ).c_str()
+            );
+        }
+    }
+
+    bool init() {
+        if (!Popup::init(300.f, 210.f)) return false;
+
+        setTitle("SHAPE EDITOR");
+
+        addButton("START", 80.f, 145.f, [this]() {
+            if (g_shapePolygon.closed) {
+                shapeEditorReset();
+            }
+
+            g_shapeEditorActive = true;
+            updateStatus();
+
+            // Закрываем окно, чтобы можно было касаться игрового поля.
+            this->onClose(nullptr);
+        });
+
+        addButton("UNDO", 220.f, 145.f, [this]() {
+            shapeEditorUndo();
+            updateStatus();
+        });
+
+        addButton("FINISH", 80.f, 95.f, [this]() {
+            if (!shapeEditorFinish()) {
+                m_status->setString("INVALID POLYGON");
+                return;
+            }
+
+            updateStatus();
+        });
+
+        addButton("CLEAR", 220.f, 95.f, [this]() {
+            g_shapeEditorActive = false;
+            shapeEditorReset();
+            updateStatus();
+        });
+
+        m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
+        m_status->setScale(0.30f);
+        m_status->setPosition({150.f, 42.f});
+        m_mainLayer->addChild(m_status);
+
+        updateStatus();
+        return true;
+    }
+
+public:
+    static ShapeEditorPopup* create() {
+        auto ret = new ShapeEditorPopup();
+
+        if (ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+
+        delete ret;
+        return nullptr;
+    }
+};
