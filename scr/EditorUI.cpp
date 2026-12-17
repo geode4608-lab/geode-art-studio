@@ -1,10 +1,94 @@
+
 #include "ArtStudioCore.hpp"
 #include "ArtStudioPopup.hpp"
 #include "ObjectBrushPopup.hpp"
+#include "ShapeEditorCore.hpp"
+#include "ShapeEditorPopup.hpp"
+#include <Geode/Geode.hpp>
+
+// ============================================================
+// SHAPE EDITOR PREVIEW
+// ============================================================
+
+void updateShapeEditorPreview() {
+    auto preview = g_shapePreviewNode;
+    if (!preview) return;
+
+    preview->clear();
+
+    auto const& vertices = g_shapePolygon.vertices;
+
+    if (vertices.empty()) return;
+
+    // Заливка готовой фигуры
+    if (g_shapePolygon.closed) {
+        auto triangles = shape_editor::triangulate(vertices);
+
+        for (auto const& triangle : triangles) {
+            CCPoint points[3] = {
+                ccp(
+                    triangle.points[0].x,
+                    triangle.points[0].y
+                ),
+                ccp(
+                    triangle.points[1].x,
+                    triangle.points[1].y
+                ),
+                ccp(
+                    triangle.points[2].x,
+                    triangle.points[2].y
+                )
+            };
+
+            preview->drawPolygon(
+                points,
+                3,
+                ccc4f(0.15f, 0.65f, 1.f, 0.30f),
+                1.5f,
+                ccc4f(0.15f, 0.85f, 1.f, 1.f)
+            );
+        }
+    }
+
+    // Линии между точками
+    for (size_t i = 1; i < vertices.size(); i++) {
+        preview->drawSegment(
+            ccp(vertices[i - 1].x, vertices[i - 1].y),
+            ccp(vertices[i].x, vertices[i].y),
+            2.f,
+            ccc4f(0.15f, 0.85f, 1.f, 1.f)
+        );
+    }
+
+    // Замыкающая линия
+    if (g_shapePolygon.closed && vertices.size() >= 3) {
+        preview->drawSegment(
+            ccp(vertices.back().x, vertices.back().y),
+            ccp(vertices.front().x, vertices.front().y),
+            2.f,
+            ccc4f(0.15f, 0.85f, 1.f, 1.f)
+        );
+    }
+
+    // Вершины
+    for (auto const& point : vertices) {
+        preview->drawDot(
+            ccp(point.x, point.y),
+            4.f,
+            ccc4f(1.f, 1.f, 1.f, 1.f)
+        );
+    }
+}
+
+
+// ============================================================
+// EDITOR UI
+// ============================================================
 
 class $modify(ArtStudioEditorUI, EditorUI) {
     struct Fields {
         int m_brushTouchID = -1;
+        int m_shapeTouchID = -1;
 
         int m_brushLastCellX = 0;
         int m_brushLastCellY = 0;
@@ -14,6 +98,11 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         geode::Ref<CCArray> m_savedSelection = nullptr;
     };
+
+
+    // ========================================================
+    // SELECTION
+    // ========================================================
 
     void captureTabSelection() {
         auto saved = CCArray::create();
@@ -44,6 +133,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         m_fields->m_savedSelection = saved;
     }
 
+
     void restoreTabSelection() {
         auto saved = m_fields->m_savedSelection;
 
@@ -71,6 +161,11 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             this->changeSelectedObjects(validObjects, true);
         }
     }
+
+
+    // ========================================================
+    // OBJECT BRUSH PREVIEW
+    // ========================================================
 
     void drawBrushPreview(
         cocos2d::CCPoint snappedPosition,
@@ -122,11 +217,17 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         }
     }
 
+
     void clearBrushPreview() {
         if (m_fields->m_brushPreviewNode) {
             m_fields->m_brushPreviewNode->clear();
         }
     }
+
+
+    // ========================================================
+    // OBJECT BRUSH PLACEMENT
+    // ========================================================
 
     void stampBrushCell(cocos2d::CCPoint snappedPosition) {
         if (!g_brushActive || g_brushSetData.empty()) return;
@@ -282,6 +383,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         }
     }
 
+
     void paintAtTouch(
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
@@ -359,10 +461,55 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         m_fields->m_brushLastCellY = cellY;
     }
 
+
+    // ========================================================
+    // SHAPE EDITOR INPUT
+    // ========================================================
+
+    void addShapePointAtTouch(cocos2d::CCTouch* touch) {
+        if (!m_editorLayer ||
+            !m_editorLayer->m_objectLayer ||
+            !m_editorLayer->m_drawGridLayer) {
+            return;
+        }
+
+        auto glPoint = CCDirector::get()->convertToGL(
+            touch->getLocationInView()
+        );
+
+        auto editorWorld = this->convertToWorldSpace(glPoint);
+
+        auto objectPoint =
+            m_editorLayer->m_objectLayer->convertToNodeSpace(editorWorld);
+
+        auto snapped = this->getGridSnappedPos(objectPoint);
+
+        shapeEditorAddPoint({
+            snapped.x,
+            snapped.y
+        });
+    }
+
+
+    // ========================================================
+    // TOUCH HANDLING
+    // ========================================================
+
     bool ccTouchBegan(
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+        // Shape Editor имеет приоритет над Object Brush.
+        if (g_shapeEditorActive) {
+            if (m_fields->m_shapeTouchID != -1) return true;
+
+            m_fields->m_shapeTouchID = touch->getID();
+
+            addShapePointAtTouch(touch);
+
+            return true;
+        }
+
         if (!g_brushActive) {
             return EditorUI::ccTouchBegan(touch, event);
         }
@@ -377,10 +524,17 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         return true;
     }
 
+
     void ccTouchMoved(
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+        if (g_shapeEditorActive &&
+            touch->getID() == m_fields->m_shapeTouchID) {
+            // Shape Editor добавляет вершины отдельными касаниями.
+            return;
+        }
+
         if (!g_brushActive ||
             touch->getID() != m_fields->m_brushTouchID) {
             EditorUI::ccTouchMoved(touch, event);
@@ -390,10 +544,16 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         paintAtTouch(touch, event);
     }
 
+
     void ccTouchEnded(
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+        if (touch->getID() == m_fields->m_shapeTouchID) {
+            m_fields->m_shapeTouchID = -1;
+            return;
+        }
+
         if (!g_brushActive ||
             touch->getID() != m_fields->m_brushTouchID) {
             EditorUI::ccTouchEnded(touch, event);
@@ -406,20 +566,29 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         clearBrushPreview();
     }
 
+
+    // ========================================================
+    // INITIALIZATION
+    // ========================================================
+
     bool init(LevelEditorLayer* editorLayer) {
         if (!EditorUI::init(editorLayer)) return false;
 
         g_brushActive = false;
+        g_shapeEditorActive = false;
 
         g_brushButtonBackground = nullptr;
         g_brushPreviewNode = nullptr;
+        g_shapePreviewNode = nullptr;
 
         m_fields->m_brushTouchID = -1;
+        m_fields->m_shapeTouchID = -1;
         m_fields->m_brushHasLastCell = false;
         m_fields->m_brushPreviewNode = nullptr;
         m_fields->m_savedSelection = nullptr;
 
         if (m_editorLayer && m_editorLayer->m_objectLayer) {
+            // Object Brush preview
             auto preview = CCDrawNode::create();
 
             if (preview) {
@@ -429,6 +598,18 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 m_editorLayer->m_objectLayer->addChild(
                     preview,
                     1000000
+                );
+            }
+
+            // Shape Editor preview
+            auto shapePreview = CCDrawNode::create();
+
+            if (shapePreview) {
+                g_shapePreviewNode = shapePreview;
+
+                m_editorLayer->m_objectLayer->addChild(
+                    shapePreview,
+                    1000001
                 );
             }
         }
@@ -503,6 +684,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             buttons.push_back(button);
         };
 
+
+        // Object Settings
         addToolButton(
             "alk.allium/SettingIcon.png",
             "allium-plus-object-settings",
@@ -513,6 +696,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             }
         );
 
+
+        // Object Brush
         addToolButton(
             "alk.allium/BrushIcon.png",
             "allium-plus-object-brush",
@@ -537,6 +722,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             }
         );
 
+
+        // Object Brush Settings
         addToolButton(
             "alk.allium/SettingIcon.png",
             "allium-plus-brush-settings",
@@ -547,6 +734,20 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             }
         );
 
+
+        // Shape Editor
+        addToolButton(
+            "alk.allium/BrushIcon.png",
+            "allium-plus-shape-editor",
+            [](CCMenuItemSpriteExtra*) {
+                if (auto popup = ShapeEditorPopup::create()) {
+                    popup->show();
+                }
+            }
+        );
+
+
+        // Create toolbar
         auto tabNode = alpha::editor_tabs::EditorTab::create(buttons);
 
         if (!tabNode) {
@@ -573,8 +774,10 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 }
                 else {
                     g_brushActive = false;
+                    g_shapeEditorActive = false;
 
                     m_fields->m_brushTouchID = -1;
+                    m_fields->m_shapeTouchID = -1;
                     m_fields->m_brushHasLastCell = false;
 
                     clearBrushPreview();
@@ -586,7 +789,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         updateBrushButtonVisual();
 
-        log::info("Allium Plus compact toolbar initialized!");
+        log::info("Allium Plus toolbar initialized!");
 
         return true;
     }
