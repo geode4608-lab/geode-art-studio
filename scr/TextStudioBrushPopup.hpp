@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "TextStudioBrushGenerator.hpp"
@@ -42,11 +41,23 @@ protected:
     }
 
     void updateLabels() {
-        m_mode->setString(
-            g_textStudioBrushSettings.mode == TextStudioBrushMode::Inside
-                ? "INSIDE"
-                : "OUTSIDE"
-        );
+        const char* modeText = "INSIDE";
+
+        switch (g_textStudioBrushSettings.mode) {
+            case TextStudioBrushMode::Inside:
+                modeText = "INSIDE";
+                break;
+
+            case TextStudioBrushMode::Outside:
+                modeText = "OUTSIDE";
+                break;
+
+            case TextStudioBrushMode::Path:
+                modeText = "PATH";
+                break;
+        }
+
+        m_mode->setString(modeText);
 
         m_type->setString(
             g_textStudioBrushSettings.distribution ==
@@ -168,10 +179,23 @@ protected:
         }
 
         addButton("MODE", 65.f, 105.f, [this]() {
-            g_textStudioBrushSettings.mode =
-                g_textStudioBrushSettings.mode == TextStudioBrushMode::Inside
-                    ? TextStudioBrushMode::Outside
-                    : TextStudioBrushMode::Inside;
+            switch (g_textStudioBrushSettings.mode) {
+                case TextStudioBrushMode::Inside:
+                    g_textStudioBrushSettings.mode =
+                        TextStudioBrushMode::Outside;
+                    break;
+
+                case TextStudioBrushMode::Outside:
+                    g_textStudioBrushSettings.mode =
+                        TextStudioBrushMode::Path;
+                    break;
+
+                case TextStudioBrushMode::Path:
+                    g_textStudioBrushSettings.mode =
+                        TextStudioBrushMode::Inside;
+                    break;
+            }
+
             updateLabels();
         });
 
