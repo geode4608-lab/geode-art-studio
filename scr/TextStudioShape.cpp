@@ -983,3 +983,7 @@ void textStudioMoveEdit(TextStudioPoint point) {
 void textStudioEndEdit() {
     g_selectedCorner = -1;
 }
+
+std::vector<TextStudioGlyphShape> const& textStudioGetGlyphs() {
+    return g_glyphs;
+}
