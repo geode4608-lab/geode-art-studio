@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "ArtStudioCore.hpp"
@@ -61,11 +60,11 @@ protected:
     }
 
     bool init() {
-        if (!Popup::init(300.f, 210.f)) return false;
+        if (!Popup::init(300.f, 250.f)) return false;
 
         setTitle("SHAPE EDITOR");
 
-        addButton("START", 80.f, 145.f, [this]() {
+        addButton("START", 80.f, 180.f, [this]() {
             if (g_shapePolygon.closed) {
                 shapeEditorReset();
             }
@@ -74,28 +73,25 @@ protected:
             g_shapeEditorActive = true;
 
             updateStatus();
-
             this->onClose(nullptr);
         });
 
-        addButton("UNDO", 220.f, 145.f, [this]() {
+        addButton("UNDO", 220.f, 180.f, [this]() {
             shapeEditorUndo();
             updateStatus();
         });
 
-        addButton("FINISH", 80.f, 95.f, [this]() {
+        addButton("FINISH", 80.f, 130.f, [this]() {
             if (!shapeEditorFinish()) {
                 m_status->setString("INVALID POLYGON");
                 return;
             }
 
             updateStatus();
-
-            // Закрываем окно, чтобы редактировать фигуру на поле.
             this->onClose(nullptr);
         });
 
-        addButton("CLEAR", 220.f, 95.f, [this]() {
+        addButton("CLEAR", 220.f, 130.f, [this]() {
             g_shapeEditorActive = false;
             g_shapeEditorEditing = false;
 
@@ -103,9 +99,23 @@ protected:
             updateStatus();
         });
 
-        m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
+        addButton("GENERATE", 150.f, 80.f, [this]() {
+            if (!shapeEditorGenerateTriangles()) {
+                m_status->setString("GENERATION FAILED");
+                return;
+            }
+
+            m_status->setString("GENERATED!");
+        });
+
+        m_status = CCLabelBMFont::create(
+            "READY",
+            "bigFont.fnt"
+        );
+
         m_status->setScale(0.30f);
-        m_status->setPosition({150.f, 42.f});
+        m_status->setPosition({150.f, 38.f});
+
         m_mainLayer->addChild(m_status);
 
         updateStatus();
