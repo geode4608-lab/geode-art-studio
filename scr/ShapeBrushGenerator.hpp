@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <Geode/Geode.hpp>
@@ -6,7 +5,8 @@
 
 enum class ShapeBrushMode {
     Inside,
-    Outside
+    Outside,
+    Path
 };
 
 enum class ShapeBrushDistribution {
