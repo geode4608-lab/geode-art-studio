@@ -76,6 +76,52 @@ namespace {
         return inside;
     }
 
+    float nearestTangentAngle(
+        TextStudioPoint const& point,
+        std::vector<Ring> const& rings
+    ) {
+        double bestDistance = 1e100;
+        float bestAngle = 0.f;
+
+        for (auto const& ring : rings) {
+            auto const& points = ring.points;
+
+            for (size_t i = 0; i < points.size(); ++i) {
+                auto const& a = points[i];
+                auto const& b = points[(i + 1) % points.size()];
+
+                double dx = b.x - a.x;
+                double dy = b.y - a.y;
+                double lengthSquared = dx * dx + dy * dy;
+
+                if (lengthSquared < 0.000001) continue;
+
+                double t = (
+                    (point.x - a.x) * dx +
+                    (point.y - a.y) * dy
+                ) / lengthSquared;
+
+                t = std::clamp(t, 0.0, 1.0);
+
+                double closestX = a.x + dx * t;
+                double closestY = a.y + dy * t;
+                double distanceX = point.x - closestX;
+                double distanceY = point.y - closestY;
+                double distanceSquared =
+                    distanceX * distanceX + distanceY * distanceY;
+
+                if (distanceSquared < bestDistance) {
+                    bestDistance = distanceSquared;
+                    bestAngle = static_cast<float>(
+                        std::atan2(dy, dx) * 180.0 / PI
+                    );
+                }
+            }
+        }
+
+        return bestAngle;
+    }
+
     std::vector<TextStudioPoint> sampleContour(
         TextStudioContour const& contour
     ) {
@@ -140,7 +186,6 @@ namespace {
                 }
             }
 
-            // Nesting is calculated separately for each glyph.
             for (size_t i = start; i < result.size(); ++i) {
                 double smallest = 1e100;
 
@@ -177,7 +222,6 @@ namespace {
         TextStudioPoint const& point,
         std::vector<Ring> const& rings
     ) {
-        // Even-odd rule: holes automatically remain empty.
         bool inside = false;
 
         for (auto const& ring : rings) {
@@ -218,7 +262,8 @@ namespace {
             double shift = row % 2 ? spacing * 0.5 : 0.0;
 
             for (double x = minX + spacing * 0.5 + shift;
-                 x <= maxX; x += spacing) {
+                 x <= maxX;
+                 x += spacing) {
                 if (result.size() >= MAX_PLACEMENTS) return result;
 
                 TextStudioPoint point{x, y};
@@ -226,7 +271,7 @@ namespace {
                 if (insideGlyph(point, rings)) {
                     result.push_back({
                         ccp(static_cast<float>(x), static_cast<float>(y)),
-                        0.f
+                        nearestTangentAngle(point, rings)
                     });
                 }
             }
@@ -245,7 +290,6 @@ namespace {
         spacing = std::max(8.f, spacing);
 
         for (auto const& ring : rings) {
-            // Only outer boundaries, not holes.
             if (ring.depth % 2 != 0) continue;
 
             auto const& points = ring.points;
@@ -401,6 +445,8 @@ namespace {
             parts.push_back(part);
         }
 
+        bool hasRotation = false;
+
         for (size_t i = 0; i + 1 < parts.size(); i += 2) {
             try {
                 if (parts[i] == "2") {
@@ -410,6 +456,7 @@ namespace {
                     parts[i+1] = fmt::format("{:.3f}", position.y);
                 }
                 else if (parts[i] == "6") {
+                    hasRotation = true;
                     parts[i+1] = fmt::format(
                         "{:.3f}", std::stof(parts[i+1]) + angle
                     );
@@ -428,6 +475,10 @@ namespace {
         for (size_t i = 0; i < parts.size(); ++i) {
             if (i) result += ",";
             result += parts[i];
+        }
+
+        if (!hasRotation && std::abs(angle) > 0.001f) {
+            result += fmt::format(",6,{:.3f}", angle);
         }
 
         return result;
@@ -552,7 +603,8 @@ bool textStudioBrushGenerate() {
         }
 
         float angle = g_textStudioBrushSettings.rotateToPath
-            ? placement.angle : 0.f;
+            ? placement.angle
+            : 0.f;
 
         allData += buildStamp(
             set,
