@@ -1,11 +1,18 @@
+
 #pragma once
 
 #include "TextStudioCore.hpp"
 
+#include <Geode/utils/async.hpp>
+#include <functional>
+#include <optional>
+
+using namespace geode::prelude;
+
 class TextStudioPopup : public geode::Popup {
 protected:
-    CCLabelBMFont* m_fontLabel = nullptr;
-    CCLabelBMFont* m_status = nullptr;
+    cocos2d::CCLabelBMFont* m_fontLabel = nullptr;
+    cocos2d::CCLabelBMFont* m_status = nullptr;
 
     void addButton(
         const char* text,
@@ -13,7 +20,7 @@ protected:
         float y,
         std::function<void()> callback
     ) {
-        auto menu = CCMenu::create();
+        auto menu = cocos2d::CCMenu::create();
         menu->setPosition({x, y});
 
         auto sprite = ButtonSprite::create(
@@ -27,9 +34,9 @@ protected:
             0.f
         );
 
-        auto button = CCMenuItemExt::createSpriteExtra(
+        auto button = geode::cocos::CCMenuItemExt::createSpriteExtra(
             sprite,
-            [callback](CCMenuItemSpriteExtra*) {
+            [callback](auto*) {
                 callback();
             }
         );
@@ -50,14 +57,14 @@ protected:
 
         int selected = text_studio::getSelectedFont();
 
-        if (selected < 0 || selected >= paths.size()) {
+        if (selected < 0 || selected >= static_cast<int>(paths.size())) {
             selected = 0;
             text_studio::setSelectedFont(0);
         }
 
         std::string name = "UNKNOWN FONT";
 
-        if (selected < names.size()) {
+        if (selected < static_cast<int>(names.size())) {
             name = names[selected];
         }
 
@@ -74,25 +81,21 @@ protected:
     }
 
     void openFontPicker() {
-        // Закрываем окно перед открытием системного
-        // файлового диалога.
         this->onClose(nullptr);
 
-        using namespace geode::utils;
-
-        async::spawn(
-            file::pick(
-                file::PickMode::OpenFile,
-                file::FilePickOptions {
+        geode::async::spawn(
+            geode::utils::file::pick(
+                geode::utils::file::PickMode::OpenFile,
+                geode::utils::file::FilePickOptions {
                     .filters = {
-                        file::FilePickOptions::Filter {
+                        geode::utils::file::FilePickOptions::Filter {
                             .description = "TrueType fonts",
                             .files = {"*.ttf"}
                         }
                     }
                 }
             ),
-            [](Result<std::optional<asp::fs::Path>> result) {
+            [](geode::Result<std::optional<asp::fs::Path>> result) {
                 if (!result) {
                     FLAlertLayer::create(
                         "Text Studio",
@@ -133,7 +136,7 @@ protected:
 
         setTitle("TEXT STUDIO");
 
-        m_fontLabel = CCLabelBMFont::create(
+        m_fontLabel = cocos2d::CCLabelBMFont::create(
             "NO FONTS IMPORTED",
             "bigFont.fnt"
         );
@@ -170,7 +173,7 @@ protected:
             int selected = text_studio::getSelectedFont();
             selected++;
 
-            if (selected >= paths.size()) {
+            if (selected >= static_cast<int>(paths.size())) {
                 selected = 0;
             }
 
@@ -186,7 +189,7 @@ protected:
             updateFontInfo();
         });
 
-        m_status = CCLabelBMFont::create(
+        m_status = cocos2d::CCLabelBMFont::create(
             "READY",
             "bigFont.fnt"
         );
