@@ -5,10 +5,9 @@
 #include <cmath>
 #include <utility>
 
-
 ShapePolygon g_shapePolygon;
 bool g_shapeEditorActive = false;
-CCDrawNode* g_shapePreviewNode = nullptr;
+cocos2d::CCDrawNode* g_shapePreviewNode = nullptr;
 
 void shapeEditorReset() {
     g_shapePolygon.vertices.clear();
@@ -51,7 +50,6 @@ bool shapeEditorFinish() {
     updateShapeEditorPreview();
     return true;
 }
-
 
 namespace shape_editor {
 
