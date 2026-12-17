@@ -5,6 +5,54 @@
 #include <cmath>
 #include <utility>
 
+
+ShapePolygon g_shapePolygon;
+bool g_shapeEditorActive = false;
+CCDrawNode* g_shapePreviewNode = nullptr;
+
+void shapeEditorReset() {
+    g_shapePolygon.vertices.clear();
+    g_shapePolygon.closed = false;
+    updateShapeEditorPreview();
+}
+
+void shapeEditorUndo() {
+    if (g_shapePolygon.vertices.empty()) return;
+
+    g_shapePolygon.vertices.pop_back();
+    g_shapePolygon.closed = false;
+
+    updateShapeEditorPreview();
+}
+
+void shapeEditorAddPoint(ShapePoint point) {
+    if (g_shapePolygon.closed) return;
+
+    if (!g_shapePolygon.vertices.empty()) {
+        auto const& last = g_shapePolygon.vertices.back();
+
+        if (shape_editor::distanceSquared(last, point) < 16.0) {
+            return;
+        }
+    }
+
+    g_shapePolygon.vertices.push_back(point);
+    updateShapeEditorPreview();
+}
+
+bool shapeEditorFinish() {
+    if (!shape_editor::isValidPolygon(g_shapePolygon.vertices)) {
+        return false;
+    }
+
+    g_shapePolygon.closed = true;
+    g_shapeEditorActive = false;
+
+    updateShapeEditorPreview();
+    return true;
+}
+
+
 namespace shape_editor {
 
     namespace {
