@@ -1,3 +1,4 @@
+
 #include "ShapeBrushGenerator.hpp"
 #include "ArtStudioCore.hpp"
 #include "ShapeEditorCore.hpp"
@@ -570,9 +571,13 @@ bool shapeBrushGenerate() {
     auto ui = EditorUI::get();
     auto editor = LevelEditorLayer::get();
 
-    if (!ui || !editor || !editor->m_objectLayer) {
+    if (!ui || !editor || !editor->m_objectLayer ||
+        !editor->m_drawGridLayer) {
         return false;
     }
+
+    float gridSize = editor->m_drawGridLayer->m_gridSize;
+    if (gridSize <= 0.f) return false;
 
     if (g_shapeBrushSelectedSets.empty()) {
         FLAlertLayer::create(
@@ -669,6 +674,10 @@ bool shapeBrushGenerate() {
         }
 
         Placement finalPlacement = placement;
+
+        // Та же вертикальная поправка, что используется
+        // в обычном Object Brush.
+        finalPlacement.position.y -= gridSize * 3.f;
 
         if (!g_shapeBrushSettings.rotateToPath) {
             finalPlacement.angle = 0.f;
