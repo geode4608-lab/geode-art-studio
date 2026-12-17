@@ -1,3 +1,4 @@
+
 #include "TextStudioShape.hpp"
 #include "TextStudioCore.hpp"
 
@@ -20,7 +21,8 @@ using namespace geode::prelude;
 namespace {
     constexpr double FONT_SCALE = 0.13;
     constexpr int CURVE_STEPS = 8;
-    constexpr double EDIT_RADIUS = 19.0;
+    constexpr double BOX_HANDLE_RADIUS = 23.0;
+    constexpr double BOX_PADDING = 10.0;
     constexpr double PI = 3.14159265358979323846;
 
     struct TextTriangle {
@@ -28,13 +30,18 @@ namespace {
     };
 
     std::vector<TextStudioGlyphShape> g_glyphs;
+    std::vector<TextStudioGlyphShape> g_baseGlyphs;
     CCDrawNode* g_preview = nullptr;
     bool g_active = false;
 
-    int g_selectedType = 0;
-    std::size_t g_selectedGlyph = 0;
-    std::size_t g_selectedContour = 0;
-    std::size_t g_selectedPoint = 0;
+    double g_boxMinX = 0.0;
+    double g_boxMinY = 0.0;
+    double g_boxMaxX = 1.0;
+    double g_boxMaxY = 1.0;
+
+    // Bottom-left, bottom-right, top-right, top-left.
+    std::array<TextStudioPoint, 4> g_box = {};
+    int g_selectedCorner = -1;
 
     TextStudioPoint midpoint(
         TextStudioPoint const& a,
@@ -522,6 +529,124 @@ namespace {
             color
         );
     }
+
+    void initializeTransformBox() {
+        g_baseGlyphs = g_glyphs;
+
+        double minX = std::numeric_limits<double>::max();
+        double minY = std::numeric_limits<double>::max();
+        double maxX = std::numeric_limits<double>::lowest();
+        double maxY = std::numeric_limits<double>::lowest();
+
+        for (auto const& glyph : g_baseGlyphs) {
+            for (auto const& contour : glyph.contours) {
+                for (auto const& p : contour.vertices) {
+                    minX = std::min(minX, p.x);
+                    minY = std::min(minY, p.y);
+                    maxX = std::max(maxX, p.x);
+                    maxY = std::max(maxY, p.y);
+                }
+
+                for (auto const& p : contour.controls) {
+                    minX = std::min(minX, p.x);
+                    minY = std::min(minY, p.y);
+                    maxX = std::max(maxX, p.x);
+                    maxY = std::max(maxY, p.y);
+                }
+            }
+        }
+
+        if (
+            minX == std::numeric_limits<double>::max() ||
+            minY == std::numeric_limits<double>::max()
+        ) {
+            minX = 0.0;
+            minY = 0.0;
+            maxX = 1.0;
+            maxY = 1.0;
+        }
+
+        g_boxMinX = minX - BOX_PADDING;
+        g_boxMinY = minY - BOX_PADDING;
+        g_boxMaxX = std::max(maxX + BOX_PADDING, g_boxMinX + 1.0);
+        g_boxMaxY = std::max(maxY + BOX_PADDING, g_boxMinY + 1.0);
+
+        g_box = {{
+            {g_boxMinX, g_boxMinY},
+            {g_boxMaxX, g_boxMinY},
+            {g_boxMaxX, g_boxMaxY},
+            {g_boxMinX, g_boxMaxY}
+        }};
+
+        g_selectedCorner = -1;
+    }
+
+    TextStudioPoint transformPoint(TextStudioPoint const& point) {
+        double width = std::max(1.0, g_boxMaxX - g_boxMinX);
+        double height = std::max(1.0, g_boxMaxY - g_boxMinY);
+
+        double u = (point.x - g_boxMinX) / width;
+        double v = (point.y - g_boxMinY) / height;
+
+        double w0 = (1.0 - u) * (1.0 - v);
+        double w1 = u * (1.0 - v);
+        double w2 = u * v;
+        double w3 = (1.0 - u) * v;
+
+        return {
+            g_box[0].x * w0 + g_box[1].x * w1 +
+                g_box[2].x * w2 + g_box[3].x * w3,
+            g_box[0].y * w0 + g_box[1].y * w1 +
+                g_box[2].y * w2 + g_box[3].y * w3
+        };
+    }
+
+    void rebuildTransformedGlyphs() {
+        g_glyphs = g_baseGlyphs;
+
+        for (auto& glyph : g_glyphs) {
+            for (auto& contour : glyph.contours) {
+                for (auto& point : contour.vertices) {
+                    point = transformPoint(point);
+                }
+
+                for (auto& point : contour.controls) {
+                    point = transformPoint(point);
+                }
+            }
+        }
+    }
+
+    void drawTransformBox(CCDrawNode* node) {
+        if (!node) return;
+
+        auto frameColor = ccc4f(0.25f, 0.9f, 1.f, 1.f);
+        auto handleOuter = ccc4f(0.1f, 0.55f, 0.8f, 1.f);
+        auto handleInner = ccc4f(1.f, 1.f, 1.f, 1.f);
+
+        for (int i = 0; i < 4; ++i) {
+            drawLine(
+                node,
+                g_box[i],
+                g_box[(i + 1) % 4],
+                frameColor,
+                2.4f
+            );
+        }
+
+        for (auto const& corner : g_box) {
+            node->drawDot(
+                ccp(corner.x, corner.y),
+                11.f,
+                handleOuter
+            );
+            node->drawDot(
+                ccp(corner.x, corner.y),
+                6.5f,
+                handleInner
+            );
+        }
+    }
 }
 
 bool textStudioIsActive() {
@@ -564,43 +689,10 @@ void textStudioUpdatePreview() {
                     1.7f
                 );
             }
-
-            for (
-                std::size_t i = 0;
-                i < contour.vertices.size();
-                ++i
-            ) {
-                auto const& vertex = contour.vertices[i];
-
-                g_preview->drawDot(
-                    ccp(vertex.x, vertex.y),
-                    4.2f,
-                    ccc4f(1.f, 1.f, 1.f, 1.f)
-                );
-
-                auto const& control = contour.controls[i];
-
-                if (
-                    i < contour.curved.size() &&
-                    contour.curved[i]
-                ) {
-                    drawLine(
-                        g_preview,
-                        vertex,
-                        control,
-                        ccc4f(1.f, 0.68f, 0.12f, 0.75f),
-                        1.f
-                    );
-
-                    g_preview->drawDot(
-                        ccp(control.x, control.y),
-                        3.7f,
-                        ccc4f(1.f, 0.65f, 0.1f, 1.f)
-                    );
-                }
-            }
         }
     }
+
+    drawTransformBox(g_preview);
 }
 
 bool textStudioCreatePreview() {
@@ -648,6 +740,8 @@ bool textStudioCreatePreview() {
 
     if (!buildGlyphShapes(font, text, origin)) return false;
 
+    initializeTransformBox();
+
     auto editor = LevelEditorLayer::get();
 
     if (!editor || !editor->m_objectLayer) {
@@ -666,7 +760,7 @@ bool textStudioCreatePreview() {
     editor->m_objectLayer->addChild(g_preview, 1000002);
 
     g_active = true;
-    g_selectedType = 0;
+    g_selectedCorner = -1;
 
     textStudioUpdatePreview();
 
@@ -789,8 +883,9 @@ void textStudioApply() {
 
 void textStudioCancel() {
     g_active = false;
-    g_selectedType = 0;
+    g_selectedCorner = -1;
     g_glyphs.clear();
+    g_baseGlyphs.clear();
 
     if (g_preview) {
         g_preview->removeFromParentAndCleanup(true);
@@ -801,103 +896,34 @@ void textStudioCancel() {
 bool textStudioBeginEdit(TextStudioPoint point) {
     if (!g_active) return false;
 
-    double best = EDIT_RADIUS * EDIT_RADIUS;
+    double best = BOX_HANDLE_RADIUS * BOX_HANDLE_RADIUS;
+    int bestCorner = -1;
 
-    g_selectedType = 0;
+    for (int i = 0; i < 4; ++i) {
+        double d = distanceSquared(point, g_box[i]);
 
-    for (std::size_t gi = 0; gi < g_glyphs.size(); ++gi) {
-        for (
-            std::size_t ci = 0;
-            ci < g_glyphs[gi].contours.size();
-            ++ci
-        ) {
-            auto const& contour =
-                g_glyphs[gi].contours[ci];
-
-            for (
-                std::size_t pi = 0;
-                pi < contour.vertices.size();
-                ++pi
-            ) {
-                double d = distanceSquared(
-                    point,
-                    contour.vertices[pi]
-                );
-
-                if (d < best) {
-                    best = d;
-                    g_selectedType = 1;
-                    g_selectedGlyph = gi;
-                    g_selectedContour = ci;
-                    g_selectedPoint = pi;
-                }
-
-                if (
-                    pi < contour.curved.size() &&
-                    contour.curved[pi]
-                ) {
-                    d = distanceSquared(
-                        point,
-                        contour.controls[pi]
-                    );
-
-                    if (d < best) {
-                        best = d;
-                        g_selectedType = 2;
-                        g_selectedGlyph = gi;
-                        g_selectedContour = ci;
-                        g_selectedPoint = pi;
-                    }
-                }
-            }
+        if (d < best) {
+            best = d;
+            bestCorner = i;
         }
     }
 
-    return g_selectedType != 0;
+    if (bestCorner < 0) return false;
+
+    g_selectedCorner = bestCorner;
+    return true;
 }
 
 void textStudioMoveEdit(TextStudioPoint point) {
-    if (
-        !g_active ||
-        g_selectedType == 0 ||
-        g_selectedGlyph >= g_glyphs.size()
-    ) {
+    if (!g_active || g_selectedCorner < 0 || g_selectedCorner >= 4) {
         return;
     }
 
-    auto& contours =
-        g_glyphs[g_selectedGlyph].contours;
-
-    if (g_selectedContour >= contours.size()) return;
-
-    auto& contour = contours[g_selectedContour];
-
-    if (
-        g_selectedType == 1 &&
-        g_selectedPoint < contour.vertices.size()
-    ) {
-        auto old = contour.vertices[g_selectedPoint];
-
-        double dx = point.x - old.x;
-        double dy = point.y - old.y;
-
-        contour.vertices[g_selectedPoint] = point;
-
-        if (g_selectedPoint < contour.controls.size()) {
-            contour.controls[g_selectedPoint].x += dx;
-            contour.controls[g_selectedPoint].y += dy;
-        }
-    }
-    else if (
-        g_selectedType == 2 &&
-        g_selectedPoint < contour.controls.size()
-    ) {
-        contour.controls[g_selectedPoint] = point;
-    }
-
+    g_box[static_cast<std::size_t>(g_selectedCorner)] = point;
+    rebuildTransformedGlyphs();
     textStudioUpdatePreview();
 }
 
 void textStudioEndEdit() {
-    g_selectedType = 0;
+    g_selectedCorner = -1;
 }
