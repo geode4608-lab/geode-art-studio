@@ -34,7 +34,7 @@ namespace shape_editor {
 // Состояние Shape Editor
 extern ShapePolygon g_shapePolygon;
 extern bool g_shapeEditorActive;
-extern CCDrawNode* g_shapePreviewNode;
+extern cocos2d::CCDrawNode* g_shapePreviewNode;
 
 void shapeEditorReset();
 void shapeEditorUndo();
