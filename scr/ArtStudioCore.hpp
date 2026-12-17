@@ -34,6 +34,12 @@ struct ArtStudioSettings {
     bool useDetail = false;
     bool positionMode = false;
     bool useGradient = true;
+
+    // 0 = слева направо
+    // 1 = справа налево
+    // 2 = снизу вверх
+    // 3 = сверху вниз
+    int gradientDirection = 0;
 };
 
 struct BrushBounds {
@@ -72,24 +78,7 @@ extern std::mt19937 g_brushRandom;
 extern CCSprite* g_brushButtonBackground;
 extern CCDrawNode* g_brushPreviewNode;
 
-// Layout Brush
-extern bool g_layoutBrushActive;
-extern CCSprite* g_layoutBrushButtonBackground;
-
-extern std::string g_layoutBlockTemplate;
-extern std::string g_layoutSlopeTemplate;
-
-extern float g_layoutSlopeBaseRotation;
-
-extern float g_layoutBlockOffsetX;
-extern float g_layoutBlockOffsetY;
-extern float g_layoutSlopeOffsetX;
-extern float g_layoutSlopeOffsetY;
-
 // Общие функции
-void updateLayoutBrushButtonVisual();
-void loadLayoutBrushTemplates();
-
 void updateBrushButtonVisual();
 void clearGlobalBrushPreview();
 
@@ -100,11 +89,6 @@ bool loadSelectedBrushSet();
 ArtStudioHSV rgbToHSV(ccColor3B color);
 
 std::string normalizeBrushObject(std::string const& source);
-
-std::string setLayoutObjectRotation(
-    std::string const& source,
-    float rotation
-);
 
 std::string setBrushObjectPosition(
     std::string const& source,
