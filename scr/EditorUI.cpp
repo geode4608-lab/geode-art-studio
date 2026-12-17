@@ -4,7 +4,6 @@
 #include "ObjectBrushPopup.hpp"
 #include "ShapeEditorCore.hpp"
 #include "ShapeEditorPopup.hpp"
-#include <Geode/Geode.hpp>
 
 // ============================================================
 // SHAPE EDITOR PREVIEW
