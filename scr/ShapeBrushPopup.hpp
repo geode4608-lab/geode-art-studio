@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "ShapeBrushGenerator.hpp"
@@ -44,11 +43,23 @@ protected:
 
     void updateLabels() {
         if (m_modeLabel) {
-            m_modeLabel->setString(
-                g_shapeBrushSettings.mode == ShapeBrushMode::Inside
-                    ? "MODE: INSIDE"
-                    : "MODE: OUTSIDE"
-            );
+            const char* modeText = "MODE: INSIDE";
+
+            switch (g_shapeBrushSettings.mode) {
+                case ShapeBrushMode::Inside:
+                    modeText = "MODE: INSIDE";
+                    break;
+
+                case ShapeBrushMode::Outside:
+                    modeText = "MODE: OUTSIDE";
+                    break;
+
+                case ShapeBrushMode::Path:
+                    modeText = "MODE: PATH";
+                    break;
+            }
+
+            m_modeLabel->setString(modeText);
         }
 
         if (m_distributionLabel) {
@@ -199,10 +210,20 @@ protected:
         }
 
         addButton("MODE", 75.f, 105.f, [this]() {
-            g_shapeBrushSettings.mode =
-                g_shapeBrushSettings.mode == ShapeBrushMode::Inside
-                    ? ShapeBrushMode::Outside
-                    : ShapeBrushMode::Inside;
+            switch (g_shapeBrushSettings.mode) {
+                case ShapeBrushMode::Inside:
+                    g_shapeBrushSettings.mode = ShapeBrushMode::Outside;
+                    break;
+
+                case ShapeBrushMode::Outside:
+                    g_shapeBrushSettings.mode = ShapeBrushMode::Path;
+                    break;
+
+                case ShapeBrushMode::Path:
+                    g_shapeBrushSettings.mode = ShapeBrushMode::Inside;
+                    break;
+            }
+
             updateLabels();
         });
 
