@@ -386,8 +386,9 @@ std::vector<Placement> makeOutsidePlacements(
     return result;
 }
 
-// PATH: каждый блок ориентируется по своему отрезку.
-// Его ближайшая грань располагается на линии контура.
+// PATH: ставим объекты вдоль контура.
+// Центр каждого объекта смещается на его реальную
+// половину толщины в направлении внешней нормали.
 std::vector<Placement> makePathPlacements(
     std::vector<ShapePoint> const& polygon,
     float spacing,
@@ -415,14 +416,13 @@ std::vector<Placement> makePathPlacements(
         double tangentX = dx / length;
         double tangentY = dy / length;
 
-        // Направление наружу от фигуры.
         double normalX = -tangentY * normalDirection;
         double normalY = tangentX * normalDirection;
 
-        // Не усредняем угол с соседними отрезками:
-        // каждый блок параллелен именно своему отрезку.
+        // В Geometry Dash знак поворота противоположен
+        // математическому углу atan2.
         float angle = static_cast<float>(
-            std::atan2(dy, dx) * 180.0 / PI
+            -std::atan2(dy, dx) * 180.0 / PI
         );
 
         size_t count = std::max<size_t>(
@@ -437,7 +437,6 @@ std::vector<Placement> makePathPlacements(
                 return result;
             }
 
-            // Ставим точки с равным шагом вдоль сегмента.
             double distance = (step + 0.5) * actualSpacing;
             double t = distance / length;
 
@@ -458,6 +457,25 @@ std::vector<Placement> makePathPlacements(
     }
 
     return result;
+}
+
+// Рассчитываем смещение от центра объекта до его внешней грани.
+// Учитываем обе стороны прямоугольника, а не только height.
+float getPathHalfThickness(
+    BrushBounds const& bounds,
+    float angle,
+    float scale
+) {
+    float radians = angle * static_cast<float>(PI / 180.0);
+
+    float halfWidth = std::max(1.f, bounds.width) * 0.5f;
+    float halfHeight = std::max(1.f, bounds.height) * 0.5f;
+
+    float projected =
+        std::abs(std::sin(radians)) * halfWidth +
+        std::abs(std::cos(radians)) * halfHeight;
+
+    return projected * scale;
 }
 
 std::string buildStamp(
@@ -492,17 +510,12 @@ std::string buildStamp(
 
         auto const& bounds = set.bounds[objectIndex];
 
-        // Сначала вычисляем смещение объекта относительно
-        // базового объекта набора.
         float localX = bounds.relativeX - baseX;
         float localY = bounds.relativeY - baseY;
 
-        // Поворачиваем относительное положение.
         float rotatedX = localX * cosine - localY * sine;
         float rotatedY = localX * sine + localY * cosine;
 
-        // Смещение визуального центра относительно origin
-        // также должно вращаться вместе с объектом.
         float offsetX =
             bounds.offsetX * cosine - bounds.offsetY * sine;
 
@@ -516,13 +529,14 @@ std::string buildStamp(
             placement.position.y + rotatedY * scale - offsetY * scale;
 
         if (placement.alignToEdge) {
-            // Половина высоты объекта выносит его центр наружу,
-            // так что внутренняя грань касается контура.
-            float halfHeight =
-                std::max(1.f, bounds.height) * 0.5f * scale;
+            float halfThickness = getPathHalfThickness(
+                bounds,
+                placement.angle,
+                scale
+            );
 
-            finalX += placement.normalX * halfHeight;
-            finalY += placement.normalY * halfHeight;
+            finalX += placement.normalX * halfThickness;
+            finalY += placement.normalY * halfThickness;
         }
 
         auto position = ccp(finalX, finalY);
