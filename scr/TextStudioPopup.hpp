@@ -2,6 +2,8 @@
 
 #include "TextStudioCore.hpp"
 #include "TextStudioShape.hpp"
+#include "TextStudioBrushPopup.hpp"
+#include "TextStudioBrushGenerator.hpp"
 
 #include <Geode/utils/async.hpp>
 #include <Geode/ui/TextInput.hpp>
@@ -144,11 +146,35 @@ protected:
         );
     }
 
+    void openBrushSettings() {
+        saveText();
+
+        auto popup = TextStudioBrushPopup::create();
+
+        if (popup) {
+            popup->show();
+        }
+    }
+
     void onPreviewOrApply() {
         saveText();
 
         if (textStudioIsActive()) {
-            textStudioApply();
+            if (!g_textStudioBrushSelectedSets.empty()) {
+                if (!textStudioBrushGenerate()) {
+                    FLAlertLayer::create(
+                        "TEXT STUDIO",
+                        "Could not generate the selected Brush Sets.",
+                        "OK"
+                    )->show();
+
+                    return;
+                }
+            }
+            else {
+                textStudioApply();
+            }
+
             this->onClose(nullptr);
             return;
         }
@@ -245,8 +271,17 @@ protected:
         });
 
         addButton(
+            "SETS",
+            75.f,
+            39.f,
+            [this]() {
+                openBrushSettings();
+            }
+        );
+
+        addButton(
             textStudioIsActive() ? "APPLY" : "PREVIEW",
-            170.f,
+            245.f,
             39.f,
             [this]() {
                 onPreviewOrApply();
