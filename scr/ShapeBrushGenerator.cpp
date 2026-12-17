@@ -1,4 +1,3 @@
-
 #include "ShapeBrushGenerator.hpp"
 #include "ArtStudioCore.hpp"
 #include "ShapeEditorCore.hpp"
@@ -31,11 +30,6 @@ struct StoredBrushSet {
 struct Placement {
     cocos2d::CCPoint position;
     float angle = 0.f;
-};
-
-struct GeneratedStamp {
-    std::string data;
-    size_t objectCount = 0;
 };
 
 std::mt19937 s_random{std::random_device{}()};
@@ -75,7 +69,7 @@ std::string changeObjectValues(
             }
         }
         catch (...) {
-            // Оставляем исходное значение, если оно не является числом.
+            // Оставляем исходное значение.
         }
     }
 
@@ -257,6 +251,7 @@ float nearestTangentAngle(
         double closestY = a.y + dy * t;
         double distanceX = point.x - closestX;
         double distanceY = point.y - closestY;
+
         double distanceSquared =
             distanceX * distanceX + distanceY * distanceY;
 
@@ -389,6 +384,121 @@ std::vector<Placement> makeOutsidePlacements(
     return result;
 }
 
+// PATH: равномерная расстановка непосредственно на контуре.
+std::vector<Placement> makePathPlacements(
+    std::vector<ShapePoint> const& polygon,
+    float spacing
+) {
+    std::vector<Placement> result;
+
+    if (polygon.size() < 2) return result;
+
+    spacing = std::max(8.f, spacing);
+
+    std::vector<double> lengths;
+    double perimeter = 0.0;
+
+    for (size_t i = 0; i < polygon.size(); i++) {
+        auto const& a = polygon[i];
+        auto const& b = polygon[(i + 1) % polygon.size()];
+
+        double dx = b.x - a.x;
+        double dy = b.y - a.y;
+        double length = std::sqrt(dx * dx + dy * dy);
+
+        lengths.push_back(length);
+        perimeter += length;
+    }
+
+    if (perimeter < 0.001) return result;
+
+    size_t count = std::max<size_t>(
+        1,
+        static_cast<size_t>(std::floor(perimeter / spacing))
+    );
+
+    double actualSpacing = perimeter / count;
+
+    for (size_t n = 0; n < count; n++) {
+        if (result.size() >= MAX_PLACEMENTS) break;
+
+        double distance = n * actualSpacing;
+        double traversed = 0.0;
+
+        for (size_t i = 0; i < polygon.size(); i++) {
+            double length = lengths[i];
+
+            if (length < 0.001) continue;
+
+            if (distance <= traversed + length ||
+                i + 1 == polygon.size()) {
+
+                auto const& a = polygon[i];
+                auto const& b = polygon[(i + 1) % polygon.size()];
+
+                double t = std::clamp(
+                    (distance - traversed) / length,
+                    0.0,
+                    1.0
+                );
+
+                double x = a.x + (b.x - a.x) * t;
+                double y = a.y + (b.y - a.y) * t;
+
+                auto const& prev =
+                    polygon[(i + polygon.size() - 1) % polygon.size()];
+
+                auto const& next =
+                    polygon[(i + 2) % polygon.size()];
+
+                double beforeX = a.x - prev.x;
+                double beforeY = a.y - prev.y;
+                double afterX = next.x - b.x;
+                double afterY = next.y - b.y;
+
+                double tx = (b.x - a.x) / length;
+                double ty = (b.y - a.y) / length;
+
+                double beforeLen = std::sqrt(
+                    beforeX * beforeX + beforeY * beforeY
+                );
+
+                double afterLen = std::sqrt(
+                    afterX * afterX + afterY * afterY
+                );
+
+                if (beforeLen > 0.001) {
+                    tx += beforeX / beforeLen;
+                    ty += beforeY / beforeLen;
+                }
+
+                if (afterLen > 0.001) {
+                    tx += afterX / afterLen;
+                    ty += afterY / afterLen;
+                }
+
+                float angle = static_cast<float>(
+                    std::atan2(ty, tx) * 180.0 / PI
+                );
+
+                result.push_back({
+                    ccp(
+                        static_cast<float>(x),
+                        static_cast<float>(y)
+                    ),
+                    angle
+                });
+
+                break;
+            }
+
+            traversed += length;
+        }
+    }
+
+    return result;
+}
+
 std::string buildStamp(
     StoredBrushSet const& set,
     size_t groupIndex,
@@ -401,7 +511,8 @@ std::string buildStamp(
     auto const& group = set.groups[groupIndex];
     if (group.empty()) return {};
 
-    auto firstIndex = group.front();
+    size_t firstIndex = group.front();
+
     if (firstIndex >= set.bounds.size()) return {};
 
     float baseX = set.bounds[firstIndex].relativeX;
@@ -419,8 +530,11 @@ std::string buildStamp(
 
         auto const& bounds = set.bounds[objectIndex];
 
-        float localX = bounds.relativeX - baseX;
-        float localY = bounds.relativeY - baseY;
+        float localX =
+            bounds.relativeX - baseX - bounds.offsetX;
+
+        float localY =
+            bounds.relativeY - baseY - bounds.offsetY;
 
         float rotatedX = localX * cosine - localY * sine;
         float rotatedY = localX * sine + localY * cosine;
@@ -452,6 +566,7 @@ bool shapeBrushGenerate() {
             "Finish a shape first.",
             "OK"
         )->show();
+
         return false;
     }
 
@@ -468,6 +583,7 @@ bool shapeBrushGenerate() {
             "Select at least one Brush Set.",
             "OK"
         )->show();
+
         return false;
     }
 
@@ -495,11 +611,17 @@ bool shapeBrushGenerate() {
             g_shapeBrushSettings.spacing
         );
     }
-    else {
+    else if (g_shapeBrushSettings.mode == ShapeBrushMode::Outside) {
         placements = makeOutsidePlacements(
             polygon,
             g_shapeBrushSettings.spacing,
             g_shapeBrushSettings.offset
+        );
+    }
+    else {
+        placements = makePathPlacements(
+            polygon,
+            g_shapeBrushSettings.spacing
         );
     }
 
@@ -520,6 +642,7 @@ bool shapeBrushGenerate() {
 
         if (g_shapeBrushSettings.distribution ==
             ShapeBrushDistribution::Random) {
+
             setIndex = randomSet(s_random);
         }
         else {
@@ -535,6 +658,7 @@ bool shapeBrushGenerate() {
 
         if (g_shapeBrushSettings.distribution ==
             ShapeBrushDistribution::Random) {
+
             std::uniform_int_distribution<size_t> randomGroup(
                 0,
                 set.groups.size() - 1
