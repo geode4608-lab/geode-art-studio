@@ -832,11 +832,10 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         tabNode->setID("allium-plus-tab-bar");
 
-        auto iconPath = (
-    Mod::get()->getResourcesDir() / "allium-plus-tab.png"
-).string();
-
-CCNode* icon = CCSprite::create(iconPath.c_str());
+        
+auto icon = CCSprite::create(
+    "allium-plus-tab.png"_spr
+);
 
 if (icon) {
     icon->setScale(0.65f);
@@ -845,6 +844,7 @@ else {
     log::warn("Allium Plus: failed to load custom tab icon");
     icon = geode::Label::create("AP", "bigFont.fnt");
 }
+
 
         auto artStudioTab = buildMode->createTab(
             "allium-plus-tab",
