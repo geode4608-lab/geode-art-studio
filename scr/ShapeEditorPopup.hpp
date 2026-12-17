@@ -1,9 +1,9 @@
+
 #pragma once
 
 #include "ArtStudioCore.hpp"
 #include "ShapeEditorCore.hpp"
 #include "ShapeBrushPopup.hpp"
-#include "TextStudioPopup.hpp"
 
 class ShapeEditorPopup : public geode::Popup {
 protected:
@@ -120,14 +120,6 @@ protected:
 
         addButton("SHAPE BRUSH", 220.f, 115.f, [this]() {
             auto popup = ShapeBrushPopup::create();
-
-            if (popup) {
-                popup->show();
-            }
-        });
-
-        addButton("TEXT STUDIO", 150.f, 65.f, [this]() {
-            auto popup = TextStudioPopup::create();
 
             if (popup) {
                 popup->show();
