@@ -44,6 +44,9 @@ protected:
                 ).c_str()
             );
         }
+        else if (g_shapeEditorEditing) {
+            m_status->setString("EDITING SHAPE");
+        }
         else if (g_shapePolygon.closed) {
             m_status->setString("SHAPE CLOSED");
         }
@@ -67,10 +70,11 @@ protected:
                 shapeEditorReset();
             }
 
+            g_shapeEditorEditing = false;
             g_shapeEditorActive = true;
+
             updateStatus();
 
-            // Закрываем окно, чтобы можно было касаться игрового поля.
             this->onClose(nullptr);
         });
 
@@ -86,10 +90,15 @@ protected:
             }
 
             updateStatus();
+
+            // Закрываем окно, чтобы редактировать фигуру на поле.
+            this->onClose(nullptr);
         });
 
         addButton("CLEAR", 220.f, 95.f, [this]() {
             g_shapeEditorActive = false;
+            g_shapeEditorEditing = false;
+
             shapeEditorReset();
             updateStatus();
         });
