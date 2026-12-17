@@ -1,6 +1,7 @@
 
 #pragma once
 
+#include <Geode/Geode.hpp>
 #include <array>
 #include <cstddef>
 #include <vector>
