@@ -30,6 +30,9 @@ struct StoredBrushSet {
 struct Placement {
     cocos2d::CCPoint position;
     float angle = 0.f;
+    float normalX = 0.f;
+    float normalY = 0.f;
+    bool alignToEdge = false;
 };
 
 std::mt19937 s_random{std::random_device{}()};
@@ -69,7 +72,6 @@ std::string changeObjectValues(
             }
         }
         catch (...) {
-            // Оставляем исходное значение.
         }
     }
 
@@ -384,10 +386,12 @@ std::vector<Placement> makeOutsidePlacements(
     return result;
 }
 
-// PATH: равномерная расстановка непосредственно на контуре.
+// PATH: каждый блок ориентируется по своему отрезку.
+// Его ближайшая грань располагается на линии контура.
 std::vector<Placement> makePathPlacements(
     std::vector<ShapePoint> const& polygon,
-    float spacing
+    float spacing,
+    float offset
 ) {
     std::vector<Placement> result;
 
@@ -395,8 +399,8 @@ std::vector<Placement> makePathPlacements(
 
     spacing = std::max(8.f, spacing);
 
-    std::vector<double> lengths;
-    double perimeter = 0.0;
+    double area = shape_editor::signedArea(polygon);
+    double normalDirection = area >= 0.0 ? -1.0 : 1.0;
 
     for (size_t i = 0; i < polygon.size(); i++) {
         auto const& a = polygon[i];
@@ -406,93 +410,50 @@ std::vector<Placement> makePathPlacements(
         double dy = b.y - a.y;
         double length = std::sqrt(dx * dx + dy * dy);
 
-        lengths.push_back(length);
-        perimeter += length;
-    }
+        if (length < 0.001) continue;
 
-    if (perimeter < 0.001) return result;
+        double tangentX = dx / length;
+        double tangentY = dy / length;
 
-    size_t count = std::max<size_t>(
-        1,
-        static_cast<size_t>(std::floor(perimeter / spacing))
-    );
+        // Направление наружу от фигуры.
+        double normalX = -tangentY * normalDirection;
+        double normalY = tangentX * normalDirection;
 
-    double actualSpacing = perimeter / count;
+        // Не усредняем угол с соседними отрезками:
+        // каждый блок параллелен именно своему отрезку.
+        float angle = static_cast<float>(
+            std::atan2(dy, dx) * 180.0 / PI
+        );
 
-    for (size_t n = 0; n < count; n++) {
-        if (result.size() >= MAX_PLACEMENTS) break;
+        size_t count = std::max<size_t>(
+            1,
+            static_cast<size_t>(std::ceil(length / spacing))
+        );
 
-        double distance = n * actualSpacing;
-        double traversed = 0.0;
+        double actualSpacing = length / count;
 
-        for (size_t i = 0; i < polygon.size(); i++) {
-            double length = lengths[i];
-
-            if (length < 0.001) continue;
-
-            if (distance <= traversed + length ||
-                i + 1 == polygon.size()) {
-
-                auto const& a = polygon[i];
-                auto const& b = polygon[(i + 1) % polygon.size()];
-
-                double t = std::clamp(
-                    (distance - traversed) / length,
-                    0.0,
-                    1.0
-                );
-
-                double x = a.x + (b.x - a.x) * t;
-                double y = a.y + (b.y - a.y) * t;
-
-                auto const& prev =
-                    polygon[(i + polygon.size() - 1) % polygon.size()];
-
-                auto const& next =
-                    polygon[(i + 2) % polygon.size()];
-
-                double beforeX = a.x - prev.x;
-                double beforeY = a.y - prev.y;
-                double afterX = next.x - b.x;
-                double afterY = next.y - b.y;
-
-                double tx = (b.x - a.x) / length;
-                double ty = (b.y - a.y) / length;
-
-                double beforeLen = std::sqrt(
-                    beforeX * beforeX + beforeY * beforeY
-                );
-
-                double afterLen = std::sqrt(
-                    afterX * afterX + afterY * afterY
-                );
-
-                if (beforeLen > 0.001) {
-                    tx += beforeX / beforeLen;
-                    ty += beforeY / beforeLen;
-                }
-
-                if (afterLen > 0.001) {
-                    tx += afterX / afterLen;
-                    ty += afterY / afterLen;
-                }
-
-                float angle = static_cast<float>(
-                    std::atan2(ty, tx) * 180.0 / PI
-                );
-
-                result.push_back({
-                    ccp(
-                        static_cast<float>(x),
-                        static_cast<float>(y)
-                    ),
-                    angle
-                });
-
-                break;
+        for (size_t step = 0; step < count; step++) {
+            if (result.size() >= MAX_PLACEMENTS) {
+                return result;
             }
 
-            traversed += length;
+            // Ставим точки с равным шагом вдоль сегмента.
+            double distance = (step + 0.5) * actualSpacing;
+            double t = distance / length;
+
+            double x = a.x + dx * t;
+            double y = a.y + dy * t;
+
+            result.push_back({
+                ccp(
+                    static_cast<float>(x + normalX * offset),
+                    static_cast<float>(y + normalY * offset)
+                ),
+                angle,
+                static_cast<float>(normalX),
+                static_cast<float>(normalY),
+                true
+            });
         }
     }
 
@@ -502,8 +463,7 @@ std::vector<Placement> makePathPlacements(
 std::string buildStamp(
     StoredBrushSet const& set,
     size_t groupIndex,
-    cocos2d::CCPoint anchor,
-    float angle,
+    Placement const& placement,
     float scale
 ) {
     if (groupIndex >= set.groups.size()) return {};
@@ -518,7 +478,9 @@ std::string buildStamp(
     float baseX = set.bounds[firstIndex].relativeX;
     float baseY = set.bounds[firstIndex].relativeY;
 
-    float radians = angle * static_cast<float>(PI / 180.0);
+    float radians = placement.angle *
+        static_cast<float>(PI / 180.0);
+
     float cosine = std::cos(radians);
     float sine = std::sin(radians);
 
@@ -530,24 +492,45 @@ std::string buildStamp(
 
         auto const& bounds = set.bounds[objectIndex];
 
-        float localX =
-            bounds.relativeX - baseX - bounds.offsetX;
+        // Сначала вычисляем смещение объекта относительно
+        // базового объекта набора.
+        float localX = bounds.relativeX - baseX;
+        float localY = bounds.relativeY - baseY;
 
-        float localY =
-            bounds.relativeY - baseY - bounds.offsetY;
-
+        // Поворачиваем относительное положение.
         float rotatedX = localX * cosine - localY * sine;
         float rotatedY = localX * sine + localY * cosine;
 
-        auto position = ccp(
-            anchor.x + rotatedX * scale,
-            anchor.y + rotatedY * scale
-        );
+        // Смещение визуального центра относительно origin
+        // также должно вращаться вместе с объектом.
+        float offsetX =
+            bounds.offsetX * cosine - bounds.offsetY * sine;
+
+        float offsetY =
+            bounds.offsetX * sine + bounds.offsetY * cosine;
+
+        float finalX =
+            placement.position.x + rotatedX * scale - offsetX * scale;
+
+        float finalY =
+            placement.position.y + rotatedY * scale - offsetY * scale;
+
+        if (placement.alignToEdge) {
+            // Половина высоты объекта выносит его центр наружу,
+            // так что внутренняя грань касается контура.
+            float halfHeight =
+                std::max(1.f, bounds.height) * 0.5f * scale;
+
+            finalX += placement.normalX * halfHeight;
+            finalY += placement.normalY * halfHeight;
+        }
+
+        auto position = ccp(finalX, finalY);
 
         data += changeObjectValues(
             set.objects[objectIndex],
             position,
-            angle,
+            placement.angle,
             scale
         );
 
@@ -621,7 +604,8 @@ bool shapeBrushGenerate() {
     else {
         placements = makePathPlacements(
             polygon,
-            g_shapeBrushSettings.spacing
+            g_shapeBrushSettings.spacing,
+            g_shapeBrushSettings.offset
         );
     }
 
@@ -670,16 +654,16 @@ bool shapeBrushGenerate() {
             groupIndex = generatedCount % set.groups.size();
         }
 
-        float angle =
-            g_shapeBrushSettings.rotateToPath
-                ? placement.angle
-                : 0.f;
+        Placement finalPlacement = placement;
+
+        if (!g_shapeBrushSettings.rotateToPath) {
+            finalPlacement.angle = 0.f;
+        }
 
         allObjectData += buildStamp(
             set,
             groupIndex,
-            placement.position,
-            angle,
+            finalPlacement,
             std::max(0.05f, g_shapeBrushSettings.scale)
         );
 
