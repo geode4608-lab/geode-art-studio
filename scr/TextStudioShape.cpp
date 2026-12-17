@@ -39,10 +39,7 @@ namespace {
     double g_boxMaxX = 1.0;
     double g_boxMaxY = 1.0;
 
-    // 0-3: corners.
-    // 4-7: bottom, right, top, left.
     std::array<TextStudioPoint, 8> g_box = {};
-    // 8 is the center move handle.
     int g_selectedCorner = -1;
     TextStudioPoint g_lastEditPoint {};
 
@@ -113,11 +110,157 @@ namespace {
         return area * 0.5;
     }
 
+    // Text contour simplification.
+    constexpr double TEXT_SIMPLIFY_TOLERANCE = 0.30;
+
+    double pointSegmentDistanceSquared(
+        TextStudioPoint const& p,
+        TextStudioPoint const& a,
+        TextStudioPoint const& b
+    ) {
+        double dx = b.x - a.x;
+        double dy = b.y - a.y;
+        double lengthSq = dx * dx + dy * dy;
+
+        if (lengthSq <= 1e-12) {
+            return distanceSquared(p, a);
+        }
+
+        double t = std::clamp(
+            ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSq,
+            0.0,
+            1.0
+        );
+
+        double ex = p.x - (a.x + dx * t);
+        double ey = p.y - (a.y + dy * t);
+
+        return ex * ex + ey * ey;
+    }
+
+    void simplifyOpenChain(
+        std::vector<TextStudioPoint> const& points,
+        std::size_t first,
+        std::size_t last,
+        double toleranceSq,
+        std::vector<bool>& keep
+    ) {
+        if (last <= first + 1) return;
+
+        double greatest = toleranceSq;
+        std::size_t index = first;
+
+        for (std::size_t i = first + 1; i < last; ++i) {
+            double distance = pointSegmentDistanceSquared(
+                points[i],
+                points[first],
+                points[last]
+            );
+
+            if (distance > greatest) {
+                greatest = distance;
+                index = i;
+            }
+        }
+
+        if (index != first) {
+            keep[index] = true;
+
+            simplifyOpenChain(
+                points, first, index, toleranceSq, keep
+            );
+
+            simplifyOpenChain(
+                points, index, last, toleranceSq, keep
+            );
+        }
+    }
+
+    std::vector<TextStudioPoint> simplifyClosedRing(
+        std::vector<TextStudioPoint> const& ring,
+        double tolerance
+    ) {
+        if (ring.size() <= 4 || tolerance <= 0.0) {
+            return ring;
+        }
+
+        std::size_t split = 1;
+        double farthest = 0.0;
+
+        for (std::size_t i = 1; i < ring.size(); ++i) {
+            double distance = distanceSquared(ring[0], ring[i]);
+
+            if (distance > farthest) {
+                farthest = distance;
+                split = i;
+            }
+        }
+
+        std::vector<TextStudioPoint> first(
+            ring.begin(),
+            ring.begin() + static_cast<std::ptrdiff_t>(split + 1)
+        );
+
+        std::vector<TextStudioPoint> second;
+        second.reserve(ring.size() - split + 1);
+
+        for (std::size_t i = split; i < ring.size(); ++i) {
+            second.push_back(ring[i]);
+        }
+
+        second.push_back(ring[0]);
+
+        std::vector<bool> keepFirst(first.size(), false);
+        std::vector<bool> keepSecond(second.size(), false);
+
+        keepFirst.front() = keepFirst.back() = true;
+        keepSecond.front() = keepSecond.back() = true;
+
+        double toleranceSq = tolerance * tolerance;
+
+        simplifyOpenChain(
+            first, 0, first.size() - 1, toleranceSq, keepFirst
+        );
+
+        simplifyOpenChain(
+            second, 0, second.size() - 1, toleranceSq, keepSecond
+        );
+
+        std::vector<TextStudioPoint> result;
+        result.reserve(ring.size());
+
+        for (std::size_t i = 0; i + 1 < first.size(); ++i) {
+            if (keepFirst[i]) {
+                result.push_back(first[i]);
+            }
+        }
+
+        for (std::size_t i = 0; i + 1 < second.size(); ++i) {
+            if (keepSecond[i]) {
+                result.push_back(second[i]);
+            }
+        }
+
+        if (result.size() < 3) {
+            return ring;
+        }
+
+        double oldArea = ringArea(ring);
+        double newArea = ringArea(result);
+
+        if (std::abs(newArea) < 0.001 || oldArea * newArea <= 0.0) {
+            return ring;
+        }
+
+        return result;
+    }
+
     bool pointInRing(
         TextStudioPoint const& p,
         std::vector<TextStudioPoint> const& ring
     ) {
         bool inside = false;
+
         if (ring.size() < 3) return false;
 
         for (std::size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
@@ -149,6 +292,11 @@ namespace {
             auto ring = sampleContour(contour);
 
             if (ring.size() >= 3 && std::abs(ringArea(ring)) > 0.001) {
+                ring = simplifyClosedRing(
+                    ring,
+                    TEXT_SIMPLIFY_TOLERANCE
+                );
+
                 rings.push_back(std::move(ring));
             }
         }
@@ -233,14 +381,13 @@ namespace {
                 auto const& b = flattened[indices[i + 1]];
                 auto const& c = flattened[indices[i + 2]];
 
-                // Remove only microscopic triangles.
-                // Keep the original curve sampling detail.
                 double twiceArea = std::abs(
                     (b.x - a.x) * (c.y - a.y) -
                     (b.y - a.y) * (c.x - a.x)
                 );
 
                 constexpr double MIN_TRIANGLE_AREA = 1.25;
+
                 if (twiceArea * 0.5 < MIN_TRIANGLE_AREA) continue;
 
                 triangles.push_back({{a, b, c}});
@@ -598,7 +745,6 @@ namespace {
             node->drawDot(ccp(handle.x, handle.y), 6.5f, handleInner);
         }
 
-        // Center handle: drag it to move the complete text.
         auto center = getBoxCenter();
         node->drawDot(ccp(center.x, center.y), 15.f, ccc4f(0.05f, 0.35f, 0.65f, 1.f));
         node->drawDot(ccp(center.x, center.y), 9.f, ccc4f(1.f, 1.f, 1.f, 1.f));
@@ -821,7 +967,6 @@ void textStudioCancel() {
 bool textStudioBeginEdit(TextStudioPoint point) {
     if (!g_active) return false;
 
-    // Center handle gets priority for whole-text movement.
     auto center = getBoxCenter();
     double centerRadius = BOX_HANDLE_RADIUS * BOX_HANDLE_RADIUS * 1.8;
 
@@ -856,7 +1001,6 @@ void textStudioMoveEdit(TextStudioPoint point) {
     }
 
     if (g_selectedCorner == 8) {
-        // Move every box handle by the same amount.
         double dx = point.x - g_lastEditPoint.x;
         double dy = point.y - g_lastEditPoint.y;
 
@@ -868,7 +1012,6 @@ void textStudioMoveEdit(TextStudioPoint point) {
         g_lastEditPoint = point;
     }
     else {
-        // Preserve the existing eight-point warp behavior.
         g_box[static_cast<std::size_t>(g_selectedCorner)] = point;
     }
 
