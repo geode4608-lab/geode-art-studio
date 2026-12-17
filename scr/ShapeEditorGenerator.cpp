@@ -1,7 +1,10 @@
+
 #include "ShapeEditorCore.hpp"
 
 #include <cmath>
 #include <vector>
+
+using namespace geode::prelude;
 
 bool shapeEditorGenerateTriangles() {
     if (!g_shapePolygon.closed) {
@@ -21,7 +24,7 @@ bool shapeEditorGenerateTriangles() {
         return false;
     }
 
-    auto objects = CCArray::create();
+    auto objects = cocos2d::CCArray::create();
     if (!objects) return false;
 
     constexpr double OBJECT_SCALE = 30.0;
@@ -43,9 +46,7 @@ bool shapeEditorGenerateTriangles() {
         auto const& p2 = triangle.points[1];
         auto const& p3 = triangle.points[2];
 
-        // Матрица преобразования треугольника.
-        // Основана на геометрическом принципе Allium.
-
+        // Преобразование по принципу Allium.
         double ix = (p1.x - p3.x) / OBJECT_SCALE;
         double iy = (p1.y - p3.y) / OBJECT_SCALE;
 
@@ -62,7 +63,6 @@ bool shapeEditorGenerateTriangles() {
         double rotationY = std::atan2(-iy, ix);
         double rotationX = std::atan2(jx, jy);
 
-        // Центр стандартного треугольника GD.
         cocos2d::CCPoint position(
             static_cast<float>((p2.x + p3.x) * 0.5),
             static_cast<float>((p2.y + p3.y) * 0.5)
@@ -114,7 +114,7 @@ bool shapeEditorGenerateTriangles() {
         return false;
     }
 
-    // Выделяем созданную геометрию.
+    // Выделение созданных объектов.
     if (ui) {
         ui->deselectAll();
         ui->selectObjects(objects, false);
@@ -122,7 +122,7 @@ bool shapeEditorGenerateTriangles() {
         ui->deselectAll();
     }
 
-    // Одна общая операция Undo для всей фигуры.
+    // Одна операция Undo для всей генерации.
     if (editor->m_undoObjects) {
         editor->m_undoObjects->addObject(
             UndoObject::createWithArray(
@@ -131,11 +131,6 @@ bool shapeEditorGenerateTriangles() {
             )
         );
     }
-
-    log::info(
-        "Shape Editor: generated {} triangles",
-        objects->count()
-    );
 
     return true;
 }
