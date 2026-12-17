@@ -408,12 +408,34 @@ protected:
             objects.swap(uniqueObjects);
         }
 
+        int direction = std::clamp(
+            g_settings.gradientDirection,
+            0,
+            3
+        );
+
+        bool horizontal = direction <= 1;
+        bool reversed = direction == 1 || direction == 3;
+
+        auto getAxisPosition = [horizontal](GameObject* object) {
+            return horizontal
+                ? object->getPositionX()
+                : object->getPositionY();
+        };
+
         if (g_settings.useGradient && g_settings.positionMode) {
             std::stable_sort(
                 objects.begin(),
                 objects.end(),
-                [](GameObject* a, GameObject* b) {
-                    return a->getPositionX() < b->getPositionX();
+                [getAxisPosition, reversed](
+                    GameObject* a,
+                    GameObject* b
+                ) {
+                    if (reversed) {
+                        return getAxisPosition(a) > getAxisPosition(b);
+                    }
+
+                    return getAxisPosition(a) < getAxisPosition(b);
                 }
             );
         }
@@ -449,16 +471,18 @@ protected:
         int applied = 0;
         int total = static_cast<int>(objects.size());
 
-        float minX = 0.f;
-        float maxX = 0.f;
+        float minAxis = 0.f;
+        float maxAxis = 0.f;
 
         if (total > 0) {
-            minX = objects.front()->getPositionX();
-            maxX = minX;
+            minAxis = getAxisPosition(objects.front());
+            maxAxis = minAxis;
 
             for (auto object : objects) {
-                minX = std::min(minX, object->getPositionX());
-                maxX = std::max(maxX, object->getPositionX());
+                float value = getAxisPosition(object);
+
+                minAxis = std::min(minAxis, value);
+                maxAxis = std::max(maxAxis, value);
             }
         }
 
@@ -466,7 +490,10 @@ protected:
             auto object = objects[i];
             if (!object) continue;
 
-            object->addRotation(rotationDist(m_random), 0.f);
+            // Обычное вращение объекта, не Warp Rotation.
+            object->setRotation(
+                object->getRotation() + rotationDist(m_random)
+            );
 
             float scaleFactor = scaleDist(m_random);
 
@@ -483,8 +510,13 @@ protected:
                 : static_cast<float>(i) / static_cast<float>(total - 1);
 
             if (g_settings.useGradient && g_settings.positionMode &&
-                maxX > minX) {
-                t = (object->getPositionX() - minX) / (maxX - minX);
+                maxAxis > minAxis) {
+                t = (getAxisPosition(object) - minAxis) /
+                    (maxAxis - minAxis);
+            }
+
+            if (reversed) {
+                t = 1.f - t;
             }
 
             auto baseColor = g_settings.useGradient
@@ -651,6 +683,31 @@ protected:
                 g_settings.useGradient ? "[x]" : "[ ]"
             );
         }, 0.19f);
+
+        static const char* directions[] = {
+            "LEFT-RIGHT",
+            "RIGHT-LEFT",
+            "BOTTOM-TOP",
+            "TOP-BOTTOM"
+        };
+
+        auto directionState = CCLabelBMFont::create(
+            directions[std::clamp(g_settings.gradientDirection, 0, 3)],
+            "bigFont.fnt"
+        );
+
+        directionState->setScale(0.20f);
+        directionState->setPosition({340.f, 88.f});
+        m_mainLayer->addChild(directionState);
+
+        addButton("NEXT", 420.f, 88.f, [directionState]() {
+            g_settings.gradientDirection =
+                (g_settings.gradientDirection + 1) % 4;
+
+            directionState->setString(
+                directions[g_settings.gradientDirection]
+            );
+        }, 0.18f);
 
         m_status = CCLabelBMFont::create("READY", "bigFont.fnt");
         m_status->setScale(0.25f);
