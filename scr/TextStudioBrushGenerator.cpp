@@ -1,3 +1,4 @@
+
 #include "TextStudioBrushGenerator.hpp"
 #include "TextStudioShape.hpp"
 #include "ArtStudioCore.hpp"
@@ -37,6 +38,9 @@ struct StoredSet {
 struct Placement {
     CCPoint position;
     float angle = 0.f;
+    float normalX = 0.f;
+    float normalY = 0.f;
+    bool alignToEdge = false;
 };
 
 std::mt19937 rng{std::random_device{}()};
@@ -323,19 +327,24 @@ std::vector<Placement> makeOutside(
     return result;
 }
 
-// PATH: размещение вдоль внешних контуров букв.
+// PATH: равномерно распределяем объекты по внешним контурам букв.
+// Каждый объект ориентируется строго вдоль своего сегмента.
 std::vector<Placement> makePath(
     std::vector<Ring> const& rings,
-    float spacing
+    float spacing,
+    float offset
 ) {
     std::vector<Placement> result;
     spacing = std::max(8.f, spacing);
 
     for (auto const& ring : rings) {
+        // Пропускаем внутренние контуры и отверстия букв.
         if (ring.depth % 2 != 0) continue;
 
         auto const& points = ring.points;
         if (points.size() < 2) continue;
+
+        double direction = ringArea(points) >= 0.0 ? -1.0 : 1.0;
 
         std::vector<double> lengths;
         double perimeter = 0.0;
@@ -355,7 +364,7 @@ std::vector<Placement> makePath(
         if (perimeter < 0.001) continue;
 
         size_t count = std::max<size_t>(
-            1, static_cast<size_t>(std::floor(perimeter / spacing))
+            1, static_cast<size_t>(std::ceil(perimeter / spacing))
         );
 
         double actualSpacing = perimeter / count;
@@ -363,7 +372,7 @@ std::vector<Placement> makePath(
         for (size_t n = 0; n < count; ++n) {
             if (result.size() >= MAX_PLACEMENTS) return result;
 
-            double distance = n * actualSpacing;
+            double distance = (n + 0.5) * actualSpacing;
             double traversed = 0.0;
 
             for (size_t i = 0; i < points.size(); ++i) {
@@ -372,45 +381,42 @@ std::vector<Placement> makePath(
 
                 if (distance <= traversed + length ||
                     i + 1 == points.size()) {
+
                     auto const& a = points[i];
                     auto const& b = points[(i + 1) % points.size()];
 
                     double t = std::clamp(
-                        (distance - traversed) / length, 0.0, 1.0
+                        (distance - traversed) / length,
+                        0.0, 1.0
                     );
 
-                    double x = a.x + (b.x-a.x)*t;
-                    double y = a.y + (b.y-a.y)*t;
+                    double dx = b.x - a.x;
+                    double dy = b.y - a.y;
 
-                    double tx = (b.x-a.x) / length;
-                    double ty = (b.y-a.y) / length;
+                    double tx = dx / length;
+                    double ty = dy / length;
 
-                    auto const& prev =
-                        points[(i + points.size() - 1) % points.size()];
-                    auto const& next =
-                        points[(i + 2) % points.size()];
+                    // Внешняя нормаль к контуру.
+                    double nx = -ty * direction;
+                    double ny = tx * direction;
 
-                    double px = a.x - prev.x;
-                    double py = a.y - prev.y;
-                    double nx = next.x - b.x;
-                    double ny = next.y - b.y;
+                    double x = a.x + dx * t;
+                    double y = a.y + dy * t;
 
-                    double pl = std::sqrt(px*px + py*py);
-                    double nl = std::sqrt(nx*nx + ny*ny);
-
-                    if (pl > 0.001) {
-                        tx += px / pl;
-                        ty += py / pl;
-                    }
-
-                    if (nl > 0.001) {
-                        tx += nx / nl;
-                        ty += ny / nl;
-                    }
+                    // Знак угла соответствует вращению GD.
+                    float angle = static_cast<float>(
+                        -std::atan2(dy, dx) * 180.0 / PI
+                    );
 
                     result.push_back({
-                        ccp(static_cast<float>(x), static_cast<float>(y)),
-                        static_cast<float>(std::atan2(ty, tx) * 180.0 / PI)
+                        ccp(
+                            static_cast<float>(x + nx * offset),
+                            static_cast<float>(y + ny * offset)
+                        ),
+                        angle,
+                        static_cast<float>(nx),
+                        static_cast<float>(ny),
+                        true
                     });
 
                     break;
@@ -565,11 +571,28 @@ std::string changeValues(
     return result;
 }
 
+// Проекция половины размеров объекта на нормаль к контуру.
+float getPathHalfThickness(
+    BrushBounds const& bounds,
+    float angle,
+    float scale
+) {
+    float radians = angle * static_cast<float>(PI / 180.0);
+
+    float halfWidth = std::max(1.f, bounds.width) * 0.5f;
+    float halfHeight = std::max(1.f, bounds.height) * 0.5f;
+
+    float projected =
+        std::abs(std::sin(radians)) * halfWidth +
+        std::abs(std::cos(radians)) * halfHeight;
+
+    return projected * scale;
+}
+
 std::string buildStamp(
     StoredSet const& set,
     size_t groupIndex,
-    CCPoint anchor,
-    float angle,
+    Placement const& placement,
     float scale
 ) {
     if (groupIndex >= set.groups.size()) return {};
@@ -581,26 +604,51 @@ std::string buildStamp(
     float baseX = set.bounds[first].relativeX;
     float baseY = set.bounds[first].relativeY;
 
-    float radians = angle * static_cast<float>(PI / 180.0);
+    float radians = placement.angle * static_cast<float>(PI / 180.0);
     float cs = std::cos(radians);
     float sn = std::sin(radians);
 
     std::string data;
 
     for (auto index : group) {
-        if (index >= set.objects.size()) continue;
+        if (index >= set.objects.size() ||
+            index >= set.bounds.size()) {
+            continue;
+        }
 
         auto const& b = set.bounds[index];
 
-        float localX = b.relativeX - baseX - b.offsetX;
-        float localY = b.relativeY - baseY - b.offsetY;
+        float localX = b.relativeX - baseX;
+        float localY = b.relativeY - baseY;
 
-        CCPoint position = ccp(
-            anchor.x + (localX*cs - localY*sn)*scale,
-            anchor.y + (localX*sn + localY*cs)*scale
-        );
+        float rotatedX = localX * cs - localY * sn;
+        float rotatedY = localX * sn + localY * cs;
 
-        data += changeValues(set.objects[index], position, angle, scale);
+        // Смещение визуального центра вращается вместе с объектом.
+        float offsetX = b.offsetX * cs - b.offsetY * sn;
+        float offsetY = b.offsetX * sn + b.offsetY * cs;
+
+        float finalX =
+            placement.position.x + rotatedX * scale - offsetX * scale;
+
+        float finalY =
+            placement.position.y + rotatedY * scale - offsetY * scale;
+
+        if (placement.alignToEdge) {
+            float halfThickness = getPathHalfThickness(
+                b,
+                placement.angle,
+                scale
+            );
+
+            finalX += placement.normalX * halfThickness;
+            finalY += placement.normalY * halfThickness;
+        }
+
+        CCPoint position = ccp(finalX, finalY);
+
+        data += changeValues(set.objects[index], position,
+                             placement.angle, scale);
         data += ";";
     }
 
@@ -645,7 +693,10 @@ bool textStudioBrushGenerate() {
     std::vector<Placement> placements;
 
     if (g_textStudioBrushSettings.mode == TextStudioBrushMode::Inside) {
-        placements = makeInside(rings, g_textStudioBrushSettings.spacing);
+        placements = makeInside(
+            rings,
+            g_textStudioBrushSettings.spacing
+        );
     }
     else if (g_textStudioBrushSettings.mode == TextStudioBrushMode::Outside) {
         placements = makeOutside(
@@ -655,7 +706,11 @@ bool textStudioBrushGenerate() {
         );
     }
     else {
-        placements = makePath(rings, g_textStudioBrushSettings.spacing);
+        placements = makePath(
+            rings,
+            g_textStudioBrushSettings.spacing,
+            g_textStudioBrushSettings.offset
+        );
     }
 
     if (placements.empty()) return false;
@@ -689,14 +744,16 @@ bool textStudioBrushGenerate() {
             groupIndex = generated % set.groups.size();
         }
 
-        float angle = g_textStudioBrushSettings.rotateToPath
-            ? placement.angle : 0.f;
+        Placement finalPlacement = placement;
+
+        if (!g_textStudioBrushSettings.rotateToPath) {
+            finalPlacement.angle = 0.f;
+        }
 
         allData += buildStamp(
             set,
             groupIndex,
-            placement.position,
-            angle,
+            finalPlacement,
             std::max(0.05f, g_textStudioBrushSettings.scale)
         );
 
