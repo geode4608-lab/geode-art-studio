@@ -27,3 +27,4 @@ void textStudioUpdatePreview();
 bool textStudioBeginEdit(TextStudioPoint point);
 void textStudioMoveEdit(TextStudioPoint point);
 void textStudioEndEdit();
+std::vector<TextStudioGlyphShape> const& textStudioGetGlyphs();
