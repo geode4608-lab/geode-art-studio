@@ -511,10 +511,6 @@ protected:
                 t = 1.f - t;
             }
 
-            // ----------------------------------
-            // ЧИСЛОВЫЕ ПАРАМЕТРЫ
-            // ----------------------------------
-
             float rotationOffset;
             float scaleFactor;
             float hueOffset;
@@ -523,9 +519,6 @@ protected:
             float opacityFactor;
 
             if (g_settings.useParameterGradient) {
-                // Плавное изменение от минимального
-                // значения к максимальному.
-
                 rotationOffset = lerp(
                     -g_settings.rotation,
                     g_settings.rotation,
@@ -563,8 +556,6 @@ protected:
                 );
             }
             else {
-                // Старый случайный режим.
-
                 rotationOffset = rotationDist(m_random);
                 scaleFactor = scaleDist(m_random);
                 hueOffset = hueDist(m_random);
@@ -573,8 +564,16 @@ protected:
                 opacityFactor = opacityDist(m_random);
             }
 
-            object->setRotation(
-                object->getRotation() + rotationOffset
+            // Сохраняем независимые углы X и Y.
+            // Они используются полигонами для формирования наклона
+            // и сдвига треугольников. setRotation() сбрасывал бы
+            // разницу между этими углами и разрушал геометрию.
+            object->setRotationX(
+                object->getRotationX() + rotationOffset
+            );
+
+            object->setRotationY(
+                object->getRotationY() + rotationOffset
             );
 
             object->updateCustomScaleX(
@@ -584,10 +583,6 @@ protected:
             object->updateCustomScaleY(
                 object->getScaleY() * scaleFactor
             );
-
-            // ----------------------------------
-            // ГРАДИЕНТ ЦВЕТА
-            // ----------------------------------
 
             auto baseColor = g_settings.useGradient
                 ? interpolateColor(g_settings.color1, g_settings.color2, t)
@@ -780,8 +775,6 @@ protected:
                 directions[g_settings.gradientDirection]
             );
         }, 0.18f);
-
-        // Новый переключатель градиента параметров.
 
         addLabel("PARAM GRADIENT", 110.f, 58.f);
 
