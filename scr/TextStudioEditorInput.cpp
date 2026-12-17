@@ -17,12 +17,13 @@ class $modify(TextStudioEditorInput, EditorUI) {
             return EditorUI::ccTouchBegan(touch, event);
         }
 
+        // Не блокируем дополнительные касания редактора.
         if (m_fields->m_textStudioTouchID != -1) {
-            return true;
+            return EditorUI::ccTouchBegan(touch, event);
         }
 
         if (!m_editorLayer || !m_editorLayer->m_objectLayer) {
-            return true;
+            return EditorUI::ccTouchBegan(touch, event);
         }
 
         auto glPoint = CCDirector::get()->convertToGL(
@@ -41,9 +42,11 @@ class $modify(TextStudioEditorInput, EditorUI) {
             objectPoint.y
         })) {
             m_fields->m_textStudioTouchID = touch->getID();
+            return true;
         }
 
-        return true;
+        // Касание не попало в угловые точки — работает обычный редактор.
+        return EditorUI::ccTouchBegan(touch, event);
     }
 
     void ccTouchMoved(
@@ -51,32 +54,33 @@ class $modify(TextStudioEditorInput, EditorUI) {
         cocos2d::CCEvent* event
     ) {
         if (
-            !textStudioIsActive() ||
-            touch->getID() != m_fields->m_textStudioTouchID
+            textStudioIsActive() &&
+            touch->getID() == m_fields->m_textStudioTouchID
         ) {
-            EditorUI::ccTouchMoved(touch, event);
-            return;
-        }
+            if (!m_editorLayer || !m_editorLayer->m_objectLayer) {
+                return;
+            }
 
-        if (!m_editorLayer || !m_editorLayer->m_objectLayer) {
-            return;
-        }
-
-        auto glPoint = CCDirector::get()->convertToGL(
-            touch->getLocationInView()
-        );
-
-        auto editorWorld = this->convertToWorldSpace(glPoint);
-
-        auto objectPoint =
-            m_editorLayer->m_objectLayer->convertToNodeSpace(
-                editorWorld
+            auto glPoint = CCDirector::get()->convertToGL(
+                touch->getLocationInView()
             );
 
-        textStudioMoveEdit({
-            objectPoint.x,
-            objectPoint.y
-        });
+            auto editorWorld = this->convertToWorldSpace(glPoint);
+
+            auto objectPoint =
+                m_editorLayer->m_objectLayer->convertToNodeSpace(
+                    editorWorld
+                );
+
+            textStudioMoveEdit({
+                objectPoint.x,
+                objectPoint.y
+            });
+
+            return;
+        }
+
+        EditorUI::ccTouchMoved(touch, event);
     }
 
     void ccTouchEnded(
