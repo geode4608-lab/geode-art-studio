@@ -1,7 +1,9 @@
+
 #pragma once
 
 #include "ArtStudioCore.hpp"
 #include "ShapeEditorCore.hpp"
+#include "ShapeBrushPopup.hpp"
 
 class ShapeEditorPopup : public geode::Popup {
 protected:
@@ -99,13 +101,21 @@ protected:
             updateStatus();
         });
 
-        addButton("GENERATE", 150.f, 80.f, [this]() {
+        addButton("TRIANGLES", 80.f, 80.f, [this]() {
             if (!shapeEditorGenerateTriangles()) {
                 m_status->setString("GENERATION FAILED");
                 return;
             }
 
             m_status->setString("GENERATED!");
+        });
+
+        addButton("SHAPE BRUSH", 220.f, 80.f, [this]() {
+            auto popup = ShapeBrushPopup::create();
+
+            if (popup) {
+                popup->show();
+            }
         });
 
         m_status = CCLabelBMFont::create(
