@@ -2,6 +2,7 @@
 #include "ArtStudioCore.hpp"
 #include "ArtStudioPopup.hpp"
 #include "ObjectBrushPopup.hpp"
+#include "ShapePresets.hpp"
 #include "ShapeEditorCore.hpp"
 #include "LassoTool.hpp"
 #include "ShapeEditorPopup.hpp"
@@ -496,6 +497,37 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         shapeEditorAddPoint({objectPoint.x, objectPoint.y});
     }
 
+void addPresetPointAtTouch(
+    cocos2d::CCTouch* touch,
+    bool firstPoint
+) {
+    if (!m_editorLayer || !m_editorLayer->m_objectLayer) {
+        return;
+    }
+
+    auto glPoint = CCDirector::get()->convertToGL(
+        touch->getLocationInView()
+    );
+
+    auto editorWorld = this->convertToWorldSpace(glPoint);
+
+    auto objectPoint =
+        m_editorLayer->m_objectLayer->convertToNodeSpace(
+            editorWorld
+        );
+
+    ShapePoint point = {
+        objectPoint.x,
+        objectPoint.y
+    };
+
+    if (firstPoint) {
+        shape_presets::begin(point);
+    }
+    else {
+        shape_presets::move(point);
+    }
+}
 
     // ========================================================
     // LASSO TOOL INPUT
@@ -538,6 +570,22 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+// Shape Presets.
+if (shape_presets::isActive()) {
+    if (m_fields->m_shapeTouchID != -1) {
+        return true;
+    }
+
+    if (!m_editorLayer || !m_editorLayer->m_objectLayer) {
+        return true;
+    }
+
+    m_fields->m_shapeTouchID = touch->getID();
+
+    addPresetPointAtTouch(touch, true);
+
+    return true;
+}
         // Lasso Tool.
         if (lasso_tool::isActive()) {
             if (m_fields->m_lassoTouchID != -1) return true;
