@@ -3,6 +3,7 @@
 #include "ArtStudioPopup.hpp"
 #include "ObjectBrushPopup.hpp"
 #include "ShapeEditorCore.hpp"
+#include "LassoTool.hpp"
 #include "ShapeEditorPopup.hpp"
 #include "TextStudioPopup.hpp"
 
@@ -101,6 +102,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
     struct Fields {
         int m_brushTouchID = -1;
         int m_shapeTouchID = -1;
+        int m_lassoTouchID = -1;
 
         int m_brushLastCellX = 0;
         int m_brushLastCellY = 0;
@@ -496,6 +498,39 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
 
     // ========================================================
+    // LASSO TOOL INPUT
+    // ========================================================
+
+    void addLassoPointAtTouch(
+        cocos2d::CCTouch* touch,
+        bool firstPoint
+    ) {
+        if (!m_editorLayer || !m_editorLayer->m_objectLayer) return;
+
+        auto glPoint = CCDirector::get()->convertToGL(
+            touch->getLocationInView()
+        );
+
+        auto editorWorld = this->convertToWorldSpace(glPoint);
+
+        auto objectPoint =
+            m_editorLayer->m_objectLayer->convertToNodeSpace(editorWorld);
+
+        ShapePoint point = {
+            objectPoint.x,
+            objectPoint.y
+        };
+
+        if (firstPoint) {
+            lasso_tool::begin(point);
+        }
+        else {
+            lasso_tool::move(point);
+        }
+    }
+
+
+    // ========================================================
     // TOUCH HANDLING
     // ========================================================
 
@@ -503,6 +538,17 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+        // Lasso Tool.
+        if (lasso_tool::isActive()) {
+            if (m_fields->m_lassoTouchID != -1) return true;
+            if (!m_editorLayer || !m_editorLayer->m_objectLayer) return true;
+
+            m_fields->m_lassoTouchID = touch->getID();
+            addLassoPointAtTouch(touch, true);
+
+            return true;
+        }
+
         // Редактирование готовой фигуры.
         if (g_shapeEditorEditing) {
             if (m_fields->m_shapeTouchID != -1) return true;
@@ -560,6 +606,15 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+        // Lasso Tool.
+        if (
+            lasso_tool::isActive() &&
+            touch->getID() == m_fields->m_lassoTouchID
+        ) {
+            addLassoPointAtTouch(touch, false);
+            return;
+        }
+
         // Перетаскивание вершины или контрольной точки.
         if (g_shapeEditorEditing &&
             touch->getID() == m_fields->m_shapeTouchID) {
@@ -602,6 +657,23 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+        // Lasso Tool.
+        if (
+            lasso_tool::isActive() &&
+            touch->getID() == m_fields->m_lassoTouchID
+        ) {
+            addLassoPointAtTouch(touch, false);
+            m_fields->m_lassoTouchID = -1;
+
+            if (!lasso_tool::finish()) {
+                log::warn(
+                    "Allium Plus: Lasso could not create a valid shape"
+                );
+            }
+
+            return;
+        }
+
         if (g_shapeEditorEditing &&
             touch->getID() == m_fields->m_shapeTouchID) {
 
@@ -646,9 +718,14 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         m_fields->m_brushTouchID = -1;
         m_fields->m_shapeTouchID = -1;
+        m_fields->m_lassoTouchID = -1;
         m_fields->m_brushHasLastCell = false;
         m_fields->m_brushPreviewNode = nullptr;
         m_fields->m_savedSelection = nullptr;
+
+        // Сбрасываем ссылку на preview от предыдущего редактора.
+        lasso_tool::setPreviewNode(nullptr);
+        lasso_tool::setActive(false);
 
         if (m_editorLayer && m_editorLayer->m_objectLayer) {
             // Object Brush preview.
@@ -674,6 +751,18 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                     shapePreview,
                     1000001
                 );
+            }
+
+            // Lasso Tool preview.
+            auto lassoPreview = CCDrawNode::create();
+
+            if (lassoPreview) {
+                m_editorLayer->m_objectLayer->addChild(
+                    lassoPreview,
+                    1000002
+                );
+
+                lasso_tool::setPreviewNode(lassoPreview);
             }
         }
 
@@ -810,6 +899,24 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         );
 
 
+        // Lasso Tool.
+        addToolButton(
+            "alk.allium/BezierIcon.png",
+            "allium-plus-lasso-tool",
+            [this](CCMenuItemSpriteExtra*) {
+                bool enable = !lasso_tool::isActive();
+
+                if (enable) {
+                    g_brushActive = false;
+                    clearBrushPreview();
+                    updateBrushButtonVisual();
+                }
+
+                lasso_tool::setActive(enable);
+            }
+        );
+
+
         // Text Studio.
         addToolButton(
             "alk.allium/TextIcon.png",
@@ -832,19 +939,17 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         tabNode->setID("allium-plus-tab-bar");
 
-        
-CCNode* icon = CCSprite::create(
-    "allium-plus-tab.png"_spr
-);
+        CCNode* icon = CCSprite::create(
+            "allium-plus-tab.png"_spr
+        );
 
-if (icon) {
-    icon->setScale(0.65f);
-}
-else {
-    log::warn("Allium Plus: failed to load custom tab icon");
-    icon = geode::Label::create("AP", "bigFont.fnt");
-}
-
+        if (icon) {
+            icon->setScale(0.65f);
+        }
+        else {
+            log::warn("Allium Plus: failed to load custom tab icon");
+            icon = geode::Label::create("AP", "bigFont.fnt");
+        }
 
         auto artStudioTab = buildMode->createTab(
             "allium-plus-tab",
@@ -864,7 +969,10 @@ else {
                     g_shapeEditorActive = false;
                     g_shapeEditorEditing = false;
 
+                    lasso_tool::setActive(false);
+
                     m_fields->m_brushTouchID = -1;
+                    m_fields->m_lassoTouchID = -1;
                     m_fields->m_shapeTouchID = -1;
                     m_fields->m_brushHasLastCell = false;
 
