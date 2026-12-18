@@ -1,8 +1,8 @@
-
 #include "ArtStudioCore.hpp"
 #include "ArtStudioPopup.hpp"
 #include "ObjectBrushPopup.hpp"
 #include "ShapePresets.hpp"
+#include "ShapePresetsPopup.hpp"
 #include "ShapeEditorCore.hpp"
 #include "LassoTool.hpp"
 #include "ShapeEditorPopup.hpp"
@@ -23,7 +23,6 @@ void updateShapeEditorPreview() {
 
     auto outline = shapeEditorBuildOutline();
 
-    // Заливка готовой фигуры с учётом кривых.
     if (g_shapePolygon.closed && outline.size() >= 3) {
         auto triangles = shape_editor::triangulate(outline);
 
@@ -44,7 +43,6 @@ void updateShapeEditorPreview() {
         }
     }
 
-    // Контур.
     for (size_t i = 1; i < outline.size(); i++) {
         preview->drawSegment(
             ccp(outline[i - 1].x, outline[i - 1].y),
@@ -54,7 +52,6 @@ void updateShapeEditorPreview() {
         );
     }
 
-    // Вершины.
     for (auto const& point : vertices) {
         preview->drawDot(
             ccp(point.x, point.y),
@@ -63,10 +60,10 @@ void updateShapeEditorPreview() {
         );
     }
 
-    // Контрольные точки кривых показываем в режиме редактирования.
     if (g_shapeEditorEditing && g_shapePolygon.closed) {
         for (size_t i = 0; i < g_shapePolygon.edgeControls.size(); i++) {
             size_t next = (i + 1) % vertices.size();
+
             auto const& control = g_shapePolygon.edgeControls[i];
             auto const& start = vertices[i];
             auto const& end = vertices[next];
@@ -493,41 +490,45 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         auto objectPoint =
             m_editorLayer->m_objectLayer->convertToNodeSpace(editorWorld);
 
-        // Вершина ставится точно по касанию, без привязки к сетке.
-        shapeEditorAddPoint({objectPoint.x, objectPoint.y});
+        shapeEditorAddPoint({
+            objectPoint.x,
+            objectPoint.y
+        });
     }
 
-void addPresetPointAtTouch(
-    cocos2d::CCTouch* touch,
-    bool firstPoint
-) {
-    if (!m_editorLayer || !m_editorLayer->m_objectLayer) {
-        return;
-    }
 
-    auto glPoint = CCDirector::get()->convertToGL(
-        touch->getLocationInView()
-    );
+    void addPresetPointAtTouch(
+        cocos2d::CCTouch* touch,
+        bool firstPoint
+    ) {
+        if (!m_editorLayer || !m_editorLayer->m_objectLayer) {
+            return;
+        }
 
-    auto editorWorld = this->convertToWorldSpace(glPoint);
-
-    auto objectPoint =
-        m_editorLayer->m_objectLayer->convertToNodeSpace(
-            editorWorld
+        auto glPoint = CCDirector::get()->convertToGL(
+            touch->getLocationInView()
         );
 
-    ShapePoint point = {
-        objectPoint.x,
-        objectPoint.y
-    };
+        auto editorWorld = this->convertToWorldSpace(glPoint);
 
-    if (firstPoint) {
-        shape_presets::begin(point);
+        auto objectPoint =
+            m_editorLayer->m_objectLayer->convertToNodeSpace(
+                editorWorld
+            );
+
+        ShapePoint point = {
+            objectPoint.x,
+            objectPoint.y
+        };
+
+        if (firstPoint) {
+            shape_presets::begin(point);
+        }
+        else {
+            shape_presets::move(point);
+        }
     }
-    else {
-        shape_presets::move(point);
-    }
-}
+
 
     // ========================================================
     // LASSO TOOL INPUT
@@ -570,22 +571,23 @@ void addPresetPointAtTouch(
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
-// Shape Presets.
-if (shape_presets::isActive()) {
-    if (m_fields->m_shapeTouchID != -1) {
-        return true;
-    }
+        // Shape Presets.
+        if (shape_presets::isActive()) {
+            if (m_fields->m_shapeTouchID != -1) {
+                return true;
+            }
 
-    if (!m_editorLayer || !m_editorLayer->m_objectLayer) {
-        return true;
-    }
+            if (!m_editorLayer || !m_editorLayer->m_objectLayer) {
+                return true;
+            }
 
-    m_fields->m_shapeTouchID = touch->getID();
+            m_fields->m_shapeTouchID = touch->getID();
 
-    addPresetPointAtTouch(touch, true);
+            addPresetPointAtTouch(touch, true);
 
-    return true;
-}
+            return true;
+        }
+
         // Lasso Tool.
         if (lasso_tool::isActive()) {
             if (m_fields->m_lassoTouchID != -1) return true;
@@ -654,14 +656,15 @@ if (shape_presets::isActive()) {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
-// Shape Presets.
-if (
-    shape_presets::isActive() &&
-    touch->getID() == m_fields->m_shapeTouchID
-) {
-    addPresetPointAtTouch(touch, false);
-    return;
-}
+        // Shape Presets.
+        if (
+            shape_presets::isActive() &&
+            touch->getID() == m_fields->m_shapeTouchID
+        ) {
+            addPresetPointAtTouch(touch, false);
+            return;
+        }
+
         // Lasso Tool.
         if (
             lasso_tool::isActive() &&
@@ -672,9 +675,10 @@ if (
         }
 
         // Перетаскивание вершины или контрольной точки.
-        if (g_shapeEditorEditing &&
-            touch->getID() == m_fields->m_shapeTouchID) {
-
+        if (
+            g_shapeEditorEditing &&
+            touch->getID() == m_fields->m_shapeTouchID
+        ) {
             if (!m_editorLayer || !m_editorLayer->m_objectLayer) return;
 
             auto glPoint = CCDirector::get()->convertToGL(
@@ -694,13 +698,17 @@ if (
             return;
         }
 
-        if (g_shapeEditorActive &&
-            touch->getID() == m_fields->m_shapeTouchID) {
+        if (
+            g_shapeEditorActive &&
+            touch->getID() == m_fields->m_shapeTouchID
+        ) {
             return;
         }
 
-        if (!g_brushActive ||
-            touch->getID() != m_fields->m_brushTouchID) {
+        if (
+            !g_brushActive ||
+            touch->getID() != m_fields->m_brushTouchID
+        ) {
             EditorUI::ccTouchMoved(touch, event);
             return;
         }
@@ -713,19 +721,20 @@ if (
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
-// Shape Presets.
-if (
-    shape_presets::isActive() &&
-    touch->getID() == m_fields->m_shapeTouchID
-) {
-    addPresetPointAtTouch(touch, false);
+        // Shape Presets.
+        if (
+            shape_presets::isActive() &&
+            touch->getID() == m_fields->m_shapeTouchID
+        ) {
+            addPresetPointAtTouch(touch, false);
 
-    shape_presets::end();
+            shape_presets::end();
 
-    m_fields->m_shapeTouchID = -1;
+            m_fields->m_shapeTouchID = -1;
 
-    return;
-}
+            return;
+        }
+
         // Lasso Tool.
         if (
             lasso_tool::isActive() &&
@@ -743,9 +752,10 @@ if (
             return;
         }
 
-        if (g_shapeEditorEditing &&
-            touch->getID() == m_fields->m_shapeTouchID) {
-
+        if (
+            g_shapeEditorEditing &&
+            touch->getID() == m_fields->m_shapeTouchID
+        ) {
             shapeEditorEndEdit();
             m_fields->m_shapeTouchID = -1;
 
@@ -757,8 +767,10 @@ if (
             return;
         }
 
-        if (!g_brushActive ||
-            touch->getID() != m_fields->m_brushTouchID) {
+        if (
+            !g_brushActive ||
+            touch->getID() != m_fields->m_brushTouchID
+        ) {
             EditorUI::ccTouchEnded(touch, event);
             return;
         }
@@ -792,11 +804,13 @@ if (
         m_fields->m_brushPreviewNode = nullptr;
         m_fields->m_savedSelection = nullptr;
 
-        // Сбрасываем ссылку на preview от предыдущего редактора.
+        // Сбрасываем ссылки preview от предыдущего редактора.
         lasso_tool::setPreviewNode(nullptr);
         lasso_tool::setActive(false);
-shape_presets::setActive(false);
-shape_presets::cancel();
+
+        shape_presets::setPreviewNode(nullptr);
+        shape_presets::setActive(false);
+        shape_presets::cancel();
 
         if (m_editorLayer && m_editorLayer->m_objectLayer) {
             // Object Brush preview.
@@ -835,18 +849,20 @@ shape_presets::cancel();
 
                 lasso_tool::setPreviewNode(lassoPreview);
             }
+
+            // Shape Presets preview.
+            auto presetPreview = CCDrawNode::create();
+
+            if (presetPreview) {
+                m_editorLayer->m_objectLayer->addChild(
+                    presetPreview,
+                    1000003
+                );
+
+                shape_presets::setPreviewNode(presetPreview);
+            }
         }
-// Shape Presets preview.
-auto presetPreview = CCDrawNode::create();
 
-if (presetPreview) {
-    m_editorLayer->m_objectLayer->addChild(
-        presetPreview,
-        1000003
-    );
-
-    shape_presets::setPreviewNode(presetPreview);
-}
         auto buildMode = alpha::editor_tabs::getMode(
             alpha::editor_tabs::Build
         );
@@ -980,6 +996,18 @@ if (presetPreview) {
         );
 
 
+        // Shape Presets.
+        addToolButton(
+            "alk.allium/BezierIcon.png",
+            "allium-plus-shape-presets",
+            [](CCMenuItemSpriteExtra*) {
+                if (auto popup = ShapePresetsPopup::create()) {
+                    popup->show();
+                }
+            }
+        );
+
+
         // Lasso Tool.
         addToolButton(
             "alk.allium/BezierIcon.png",
@@ -991,6 +1019,8 @@ if (presetPreview) {
                     g_brushActive = false;
                     clearBrushPreview();
                     updateBrushButtonVisual();
+
+                    shape_presets::setActive(false);
                 }
 
                 lasso_tool::setActive(enable);
@@ -1055,9 +1085,10 @@ if (presetPreview) {
                     m_fields->m_brushTouchID = -1;
                     m_fields->m_lassoTouchID = -1;
                     m_fields->m_shapeTouchID = -1;
-shape_presets::setPreviewNode(nullptr);
-shape_presets::setActive(false);
-shape_presets::cancel();
+
+                    shape_presets::setActive(false);
+                    shape_presets::cancel();
+
                     m_fields->m_brushHasLastCell = false;
 
                     clearBrushPreview();
