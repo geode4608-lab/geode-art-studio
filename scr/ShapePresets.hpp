@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <Geode/Geode.hpp>
@@ -16,19 +15,26 @@ namespace shape_presets {
     };
 
     void setPreviewNode(cocos2d::CCDrawNode* node);
+
     void setPreset(Preset preset);
     Preset getPreset();
     const char* getPresetName();
 
     void setActive(bool active);
     bool isActive();
-    bool hasShape();
 
     void begin(ShapePoint point);
     void move(ShapePoint point);
     void end();
 
-    bool applyToShapeEditor();
     void cancel();
     void updatePreview();
+
+    void drawThumbnail(
+        cocos2d::CCDrawNode* node,
+        Preset preset,
+        cocos2d::CCPoint center,
+        float size,
+        bool selected
+    );
 }
