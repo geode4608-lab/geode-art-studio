@@ -654,6 +654,14 @@ if (shape_presets::isActive()) {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+// Shape Presets.
+if (
+    shape_presets::isActive() &&
+    touch->getID() == m_fields->m_shapeTouchID
+) {
+    addPresetPointAtTouch(touch, false);
+    return;
+}
         // Lasso Tool.
         if (
             lasso_tool::isActive() &&
@@ -705,6 +713,19 @@ if (shape_presets::isActive()) {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+// Shape Presets.
+if (
+    shape_presets::isActive() &&
+    touch->getID() == m_fields->m_shapeTouchID
+) {
+    addPresetPointAtTouch(touch, false);
+
+    shape_presets::end();
+
+    m_fields->m_shapeTouchID = -1;
+
+    return;
+}
         // Lasso Tool.
         if (
             lasso_tool::isActive() &&
@@ -774,6 +795,8 @@ if (shape_presets::isActive()) {
         // Сбрасываем ссылку на preview от предыдущего редактора.
         lasso_tool::setPreviewNode(nullptr);
         lasso_tool::setActive(false);
+shape_presets::setActive(false);
+shape_presets::cancel();
 
         if (m_editorLayer && m_editorLayer->m_objectLayer) {
             // Object Brush preview.
@@ -813,7 +836,17 @@ if (shape_presets::isActive()) {
                 lasso_tool::setPreviewNode(lassoPreview);
             }
         }
+// Shape Presets preview.
+auto presetPreview = CCDrawNode::create();
 
+if (presetPreview) {
+    m_editorLayer->m_objectLayer->addChild(
+        presetPreview,
+        1000003
+    );
+
+    shape_presets::setPreviewNode(presetPreview);
+}
         auto buildMode = alpha::editor_tabs::getMode(
             alpha::editor_tabs::Build
         );
@@ -1022,6 +1055,9 @@ if (shape_presets::isActive()) {
                     m_fields->m_brushTouchID = -1;
                     m_fields->m_lassoTouchID = -1;
                     m_fields->m_shapeTouchID = -1;
+shape_presets::setPreviewNode(nullptr);
+shape_presets::setActive(false);
+shape_presets::cancel();
                     m_fields->m_brushHasLastCell = false;
 
                     clearBrushPreview();
