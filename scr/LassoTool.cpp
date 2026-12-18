@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
+
+using namespace geode::prelude;
 
 namespace {
 
@@ -374,8 +377,8 @@ namespace lasso_tool {
             auto const& b = g_lassoPoints[i];
 
             g_lassoPreviewNode->drawSegment(
-                cocos2d::ccp(a.x, a.y),
-                cocos2d::ccp(b.x, b.y),
+                ccp(a.x, a.y),
+                ccp(b.x, b.y),
                 2.5f,
                 color
             );
@@ -387,8 +390,8 @@ namespace lasso_tool {
             auto const& last = g_lassoPoints.back();
 
             g_lassoPreviewNode->drawSegment(
-                cocos2d::ccp(last.x, last.y),
-                cocos2d::ccp(first.x, first.y),
+                ccp(last.x, last.y),
+                ccp(first.x, first.y),
                 1.5f,
                 cocos2d::ccc4f(
                     0.15f,
