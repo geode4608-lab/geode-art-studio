@@ -1,11 +1,8 @@
-
 #pragma once
 
 #include "ArtStudioCore.hpp"
 #include "ShapeEditorCore.hpp"
 #include "ShapeBrushPopup.hpp"
-#include "ShapePresets.hpp"
-#include "LassoTool.hpp"
 
 class ShapeEditorPopup : public geode::Popup {
 protected:
@@ -45,15 +42,7 @@ protected:
     void updateStatus() {
         if (!m_status) return;
 
-        if (shape_presets::isActive()) {
-            if (shape_presets::hasShape()) {
-                m_status->setString("PRESET READY - EDIT OR APPLY");
-            }
-            else {
-                m_status->setString("DRAWING PRESET");
-            }
-        }
-        else if (g_shapeEditorActive) {
+        if (g_shapeEditorActive) {
             m_status->setString(
                 fmt::format(
                     "DRAWING: {} POINTS",
@@ -85,8 +74,6 @@ protected:
         setTitle("SHAPE EDITOR");
 
         addButton("START", 80.f, 215.f, [this]() {
-            shape_presets::setActive(false);
-
             if (g_shapePolygon.closed) {
                 shapeEditorReset();
             }
@@ -114,9 +101,6 @@ protected:
         });
 
         addButton("CLEAR", 220.f, 165.f, [this]() {
-            shape_presets::setActive(false);
-            shape_presets::cancel();
-
             g_shapeEditorActive = false;
             g_shapeEditorEditing = false;
 
@@ -139,51 +123,6 @@ protected:
             if (popup) {
                 popup->show();
             }
-        });
-
-        // Переключение между пресетами.
-        addButton("NEXT PRESET", 50.f, 65.f, [this]() {
-            using Preset = shape_presets::Preset;
-
-            auto current = shape_presets::getPreset();
-
-            int next = (
-                static_cast<int>(current) + 1
-            ) % 7;
-
-            shape_presets::setPreset(
-                static_cast<Preset>(next)
-            );
-
-            updateStatus();
-        });
-
-        // Включение инструмента рисования пресета.
-        addButton("DRAW PRESET", 150.f, 65.f, [this]() {
-            g_brushActive = false;
-            clearGlobalBrushPreview();
-            updateBrushButtonVisual();
-
-            lasso_tool::setActive(false);
-
-            g_shapeEditorActive = false;
-            g_shapeEditorEditing = false;
-
-            shape_presets::setActive(true);
-
-            updateStatus();
-            this->onClose(nullptr);
-        });
-
-        // Передача готовой фигуры в Shape Editor.
-        addButton("APPLY", 250.f, 65.f, [this]() {
-            if (!shape_presets::applyToShapeEditor()) {
-                m_status->setString("INVALID PRESET");
-                return;
-            }
-
-            updateStatus();
-            this->onClose(nullptr);
         });
 
         m_status = CCLabelBMFont::create(
