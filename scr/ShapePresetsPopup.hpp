@@ -9,6 +9,11 @@ class ShapePresetsPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_status = nullptr;
 
+    std::vector<std::pair<
+        CCDrawNode*,
+        shape_presets::Preset
+    >> m_previews;
+
     void addButton(
         const char* text,
         float x,
@@ -52,15 +57,12 @@ protected:
         if (preview) {
             preview->setPosition({0.f, 0.f});
 
-            shape_presets::drawThumbnail(
-                preview,
-                preset,
-                ccp(x, y + 13.f),
-                34.f,
-                shape_presets::getPreset() == preset
-            );
-
             m_mainLayer->addChild(preview);
+
+            m_previews.push_back({
+                preview,
+                preset
+            });
         }
 
         addButton(name, x, y - 22.f, [this, preset]() {
@@ -70,14 +72,34 @@ protected:
     }
 
     void updateSelection() {
-        if (!m_status) return;
+        auto selected = shape_presets::getPreset();
 
-        m_status->setString(
-            fmt::format(
-                "SELECTED: {}",
-                shape_presets::getPresetName()
-            ).c_str()
-        );
+        if (m_status) {
+            m_status->setString(
+                fmt::format(
+                    "SELECTED: {}",
+                    shape_presets::getPresetName()
+                ).c_str()
+            );
+        }
+
+        for (auto const& entry : m_previews) {
+            auto preview = entry.first;
+            auto preset = entry.second;
+
+            if (!preview) continue;
+
+            shape_presets::drawThumbnail(
+                preview,
+                preset,
+                ccp(
+                    preview->getPositionX() == 0.f ? 0.f : 0.f,
+                    0.f
+                ),
+                34.f,
+                preset == selected
+            );
+        }
     }
 
     bool init() {
@@ -147,14 +169,12 @@ protected:
         m_mainLayer->addChild(m_status);
 
         addButton("DRAW", 180.f, 35.f, [this]() {
-            // Отключаем другие инструменты.
             g_brushActive = false;
             clearGlobalBrushPreview();
             updateBrushButtonVisual();
 
             lasso_tool::setActive(false);
 
-            // Старый чертёж заменяется новым.
             shapeEditorReset();
 
             g_shapeEditorActive = false;
