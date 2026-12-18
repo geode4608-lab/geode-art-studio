@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include "ArtStudioCore.hpp"
@@ -5,14 +6,19 @@
 #include "ShapeEditorCore.hpp"
 #include "LassoTool.hpp"
 
+#include <vector>
+
 class ShapePresetsPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_status = nullptr;
 
-    std::vector<std::pair<
-        CCDrawNode*,
-        shape_presets::Preset
-    >> m_previews;
+    struct PreviewEntry {
+        CCDrawNode* node = nullptr;
+        shape_presets::Preset preset;
+        CCPoint center;
+    };
+
+    std::vector<PreviewEntry> m_previews;
 
     void addButton(
         const char* text,
@@ -56,12 +62,12 @@ protected:
 
         if (preview) {
             preview->setPosition({0.f, 0.f});
-
             m_mainLayer->addChild(preview);
 
             m_previews.push_back({
                 preview,
-                preset
+                preset,
+                ccp(x, y + 13.f)
             });
         }
 
@@ -84,20 +90,14 @@ protected:
         }
 
         for (auto const& entry : m_previews) {
-            auto preview = entry.first;
-            auto preset = entry.second;
-
-            if (!preview) continue;
+            if (!entry.node) continue;
 
             shape_presets::drawThumbnail(
-                preview,
-                preset,
-                ccp(
-                    preview->getPositionX() == 0.f ? 0.f : 0.f,
-                    0.f
-                ),
+                entry.node,
+                entry.preset,
+                entry.center,
                 34.f,
-                preset == selected
+                entry.preset == selected
             );
         }
     }
