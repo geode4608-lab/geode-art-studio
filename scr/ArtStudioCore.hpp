@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <Geode/Geode.hpp>
@@ -81,6 +80,8 @@ extern CCSprite* g_brushButtonBackground;
 extern CCDrawNode* g_brushPreviewNode;
 
 void updateBrushButtonVisual();
+void updateLassoButtonVisual();
+void updatePresetButtonVisual();
 void clearGlobalBrushPreview();
 
 void rebuildBrushStampGroups();
