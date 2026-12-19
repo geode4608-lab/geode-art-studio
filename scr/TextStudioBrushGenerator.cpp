@@ -533,6 +533,7 @@ std::string changeValues(
     }
 
     bool hasRotation = false;
+    bool hasScale = false;
 
     for (size_t i = 0; i + 1 < parts.size(); i += 2) {
         try {
@@ -549,6 +550,7 @@ std::string changeValues(
                 );
             }
             else if (parts[i] == "32") {
+                hasScale = true;
                 parts[i+1] = fmt::format(
                     "{:.4f}", std::stof(parts[i+1]) * scale
                 );
@@ -566,6 +568,10 @@ std::string changeValues(
 
     if (!hasRotation && std::abs(angle) > 0.001f) {
         result += fmt::format(",6,{:.3f}", angle);
+    }
+
+    if (!hasScale && std::abs(scale - 1.f) > 0.0001f) {
+        result += fmt::format(",32,{:.4f}", scale);
     }
 
     return result;
@@ -681,9 +687,10 @@ bool textStudioBrushGenerate() {
 
     std::vector<StoredSet> sets;
 
-    for (int index : g_textStudioBrushSelectedSets) {
+    // One active set; distribution selects groups inside it.
+    if (!g_textStudioBrushSelectedSets.empty()) {
         StoredSet set;
-        if (loadSet(index, set)) {
+        if (loadSet(g_textStudioBrushSelectedSets.front(), set)) {
             sets.push_back(std::move(set));
         }
     }
@@ -715,20 +722,12 @@ bool textStudioBrushGenerate() {
 
     if (placements.empty()) return false;
 
-    std::uniform_int_distribution<size_t> randomSet(0, sets.size()-1);
-
-    size_t sequential = 0;
     size_t generated = 0;
     std::string allData;
 
-    for (auto const& placement : placements) {
-        size_t setIndex =
-            g_textStudioBrushSettings.distribution ==
-                TextStudioBrushDistribution::Random
-            ? randomSet(rng)
-            : sequential++ % sets.size();
+    auto const& set = sets.front();
 
-        auto const& set = sets[setIndex];
+    for (auto const& placement : placements) {
         if (set.groups.empty()) continue;
 
         size_t groupIndex = 0;
