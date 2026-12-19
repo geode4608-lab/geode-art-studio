@@ -25,5 +25,5 @@ jobs:
       - name: Upload mod
         uses: actions/upload-artifact@v7
         with:
-          name: Geode-Art-Studio-Android64
+          name: Allium-Plus-Android64
           path: ${{ steps.build.outputs.build-output }}
