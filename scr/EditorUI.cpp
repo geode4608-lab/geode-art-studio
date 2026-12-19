@@ -92,30 +92,24 @@ void updateShapeEditorPreview() {
 }
 
 
+// ============================================================
 static CCSprite* g_lassoButtonBackground = nullptr;
 static CCSprite* g_presetButtonBackground = nullptr;
 
 void updateLassoButtonVisual() {
     if (!g_lassoButtonBackground) return;
-
     g_lassoButtonBackground->setColor(
-        lasso_tool::isActive()
-            ? ccc3(75, 75, 75)
-            : ccc3(155, 220, 255)
+        lasso_tool::isActive() ? ccc3(75, 75, 75) : ccc3(155, 220, 255)
     );
 }
 
 void updatePresetButtonVisual() {
     if (!g_presetButtonBackground) return;
-
     g_presetButtonBackground->setColor(
-        shape_presets::isActive()
-            ? ccc3(75, 75, 75)
-            : ccc3(155, 220, 255)
+        shape_presets::isActive() ? ccc3(75, 75, 75) : ccc3(155, 220, 255)
     );
 }
 
-// ============================================================
 // EDITOR UI
 // ============================================================
 
@@ -282,7 +276,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             selected = pick(g_brushRandom);
         }
         else {
-            selected =                g_brushSequentialIndex % g_brushStampGroups.size();
+            selected =
+                g_brushSequentialIndex % g_brushStampGroups.size();
 
             g_brushSequentialIndex++;
         }
@@ -291,9 +286,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         if (stamp.empty()) return;
 
-        drawBrushPreview(snappedPosition, selected);
-
-        float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
+        drawBrushPreview(snappedPosition, selected);        float gridSize = m_editorLayer->m_drawGridLayer->m_gridSize;
         if (gridSize <= 0.f) return;
 
         auto anchorPosition = this->getGridSnappedPos(
@@ -566,7 +559,9 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             touch->getLocationInView()
         );
 
-        auto editorWorld = this->convertToWorldSpace(glPoint);        auto objectPoint =
+        auto editorWorld = this->convertToWorldSpace(glPoint);
+
+        auto objectPoint =
             m_editorLayer->m_objectLayer->convertToNodeSpace(editorWorld);
 
         ShapePoint point = {
@@ -581,7 +576,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
             lasso_tool::move(point);
         }
     }
-
 
     // ========================================================
     // TOUCH HANDLING
@@ -815,6 +809,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         g_shapeEditorEditing = false;
 
         g_brushButtonBackground = nullptr;
+        g_lassoButtonBackground = nullptr;
+        g_presetButtonBackground = nullptr;
         g_brushPreviewNode = nullptr;
         g_shapePreviewNode = nullptr;
 
@@ -828,11 +824,11 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         // Сбрасываем ссылки preview от предыдущего редактора.
         lasso_tool::setPreviewNode(nullptr);
         lasso_tool::setActive(false);
+        updateLassoButtonVisual();
 
         shape_presets::setPreviewNode(nullptr);
         shape_presets::setActive(false);
         shape_presets::cancel();
-        updateLassoButtonVisual();
         updatePresetButtonVisual();
 
         if (m_editorLayer && m_editorLayer->m_objectLayer) {
@@ -861,300 +857,6 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 );
             }
 
-            // Shape Presets preview.
-            auto presetPreview = CCDrawNode::create();
-
-            if (presetPreview) {
-                shape_presets::setPreviewNode(presetPreview);
-
-                m_editorLayer->m_objectLayer->addChild(
-                    presetPreview,
-                    1000002
-                );
-            }
-
-            // Lasso preview.
-            auto lassoPreview = CCDrawNode::create();
-
-            if (lassoPreview) {
-                lasso_tool::setPreviewNode(lassoPreview);
-
-                m_editorLayer->m_objectLayer->addChild(
-                    lassoPreview,
-                    1000003
-                );
-            }
-        }
-
-        auto buildMode = alpha::editor_tabs::BuildTab::get();
-        if (!buildMode) {
-            log::warn("Allium Plus: Build mode not found");
-            return true;
-        }
-
-        for (auto const& tab : buildMode->getAllTabs()) {
-            if (!tab) continue;
-
-            auto tabNode = tab->getNode();
-            if (!tabNode) continue;
-
-            tabNode->addEventListener(
-                alpha::editor_tabs::Tab::SwitchTabEvent(tab.get()),
-                [this](bool show) {
-                    if (!show) {
-                        captureTabSelection();
-                    }
-                }
-            );
-        }
-
-        std::vector<geode::Ref<CCNode>> buttons;
-
-        auto addToolButton = [&buttons](
-            char const* iconName,
-            char const* buttonID,
-            std::function<void(CCMenuItemSpriteExtra*)> callback
-        ) {
-            auto background = CCSprite::create(
-                "alk.allium/NeutralButton.png"
-            );
-
-            auto icon = CCSprite::createWithSpriteFrameName(iconName);
-
-            if (!background || !icon) {
-                log::warn(
-                    "Allium Plus: failed to load toolbar sprite '{}'",
-                    iconName
-                );
-                return;
-            }
-
-            background->setColor(ccc3(155, 220, 255));
-            icon->setScale(0.82f);
-
-            background->addChildAtPosition(
-                icon,
-                Anchor::Center,
-                ccp(0.f, 0.f)
-            );
-
-            if (std::string(buttonID) == "allium-plus-object-brush") {
-                g_brushButtonBackground = background;
-            }
-            else if (std::string(buttonID) == "allium-plus-lasso-tool") {
-                g_lassoButtonBackground = background;
-            }
-            else if (std::string(buttonID) == "allium-plus-shape-presets") {
-                g_presetButtonBackground = background;
-            }
-
-            auto button = CCMenuItemExt::createSpriteExtra(
-                background,
-                [callback](CCMenuItemSpriteExtra* sender) {
-                    callback(sender);
-                }
-            );
-
-            button->setID(buttonID);
-            buttons.push_back(button);
-        };
-
-
-        // Object Settings.
-        addToolButton(
-            "alk.allium/SettingIcon.png",
-            "allium-plus-object-settings",
-            [](CCMenuItemSpriteExtra*) {
-                if (auto popup = ArtStudioPopup::create()) {
-                    popup->show();
-                }
-            }
-        );
-
-
-        // Object Brush.
-        addToolButton(
-            "alk.allium/BrushIcon.png",
-            "allium-plus-object-brush",
-            [this](CCMenuItemSpriteExtra*) {
-                if (!g_brushActive) {
-                    if (!loadSelectedBrushSet()) {
-                        if (auto popup = ObjectBrushPopup::create()) {
-                            popup->show();
-                        }
-                        return;
-                    }
-
-                    g_brushSequentialIndex = 0;
-                    g_brushActive = true;
-                }
-                else {
-                    g_brushActive = false;
-                    clearBrushPreview();
-                }
-
-                updateBrushButtonVisual();
-            }
-        );
-
-
-        // Object Brush Settings.
-        addToolButton(
-            "alk.allium/SettingIcon.png",
-            "allium-plus-brush-settings",
-            [](CCMenuItemSpriteExtra*) {
-                if (auto popup = ObjectBrushPopup::create()) {
-                    popup->show();
-                }
-            }
-        );
-
-
-        // Shape Editor.
-        addToolButton(
-            "alk.allium/BezierIcon.png",
-            "allium-plus-shape-editor",
-            [](CCMenuItemSpriteExtra*) {
-                if (auto popup = ShapeEditorPopup::create()) {
-                    popup->show();
-                }
-            }
-        );
-
-
-        // Shape Presets.
-        addToolButton(
-            "alk.allium/BezierIcon.png",
-            "allium-plus-shape-presets",
-            [](CCMenuItemSpriteExtra*) {
-                if (shape_presets::isActive()) {
-                    shape_presets::setActive(false);
-                    shape_presets::cancel();
-                    updatePresetButtonVisual();
-                    return;
-                }
-
-                if (auto popup = ShapePresetsPopup::create()) {
-                    popup->show();
-                }
-            }
-        );
-
-
-        // Lasso Tool.
-        addToolButton(
-            "alk.allium/BezierIcon.png",
-            "allium-plus-lasso-tool",
-            [this](CCMenuItemSpriteExtra*) {
-                bool enable = !lasso_tool::isActive();
-
-                if (enable) {
-                    g_brushActive = false;
-                    clearBrushPreview();
-                    updateBrushButtonVisual();
-
-                    shape_presets::setActive(false);
-                    shape_presets::cancel();
-                }
-
-                lasso_tool::setActive(enable);
-                updateLassoButtonVisual();
-                updatePresetButtonVisual();
-            }
-        );
-
-
-        // Text Studio.
-        addToolButton(
-            "alk.allium/TextIcon.png",
-            "allium-plus-text-studio",
-            [](CCMenuItemSpriteExtra*) {
-                if (auto popup = TextStudioPopup::create()) {
-                    popup->show();
-                }
-            }
-        );
-
-
-        // Create toolbar.
-        auto tabNode = alpha::editor_tabs::EditorTab::create(buttons);
-
-        if (!tabNode) {
-            log::warn("Allium Plus: failed to create toolbar tab");
-            return true;
-        }
-
-        tabNode->setID("allium-plus-tab-bar");
-
-        CCNode* icon = CCSprite::create(
-            "allium-plus-tab.png"_spr
-        );
-
-        if (icon) {
-            icon->setScale(0.65f);
-        }
-        else {
-            log::warn("Allium Plus: failed to load custom tab icon");
-            icon = geode::Label::create("AP", "bigFont.fnt");
-        }
-
-        auto artStudioTab = buildMode->createTab(
-            "allium-plus-tab",
-            tabNode,
-            icon,
-            100
-        );
-
-        tabNode->addEventListener(
-            alpha::editor_tabs::Tab::SwitchTabEvent(artStudioTab),
-            [this](bool show) {
-                if (show) {
-                    restoreTabSelection();
-                }
-                else {
-                    g_brushActive = false;
-                    g_shapeEditorActive = false;
-                    g_shapeEditorEditing = false;
-
-                    lasso_tool::setActive(false);
-                    updateLassoButtonVisual();
-
-                    m_fields->m_brushTouchID = -1;
-                    m_fields->m_lassoTouchID = -1;
-                    m_fields->m_shapeTouchID = -1;
-
-                    shape_presets::setActive(false);
-                    shape_presets::cancel();
-                    updatePresetButtonVisual();
-
-                    m_fields->m_brushHasLastCell = false;
-
-                    clearBrushPreview();
-
-                    updateBrushButtonVisual();
-                }
-            }
-        );
-
-        updateBrushButtonVisual();
-        updateLassoButtonVisual();
-        updatePresetButtonVisual();
-
-        log::info("Allium Plus toolbar initialized!");
-
-        return true;
-    }
-};            auto shapePreview = CCDrawNode::create();
-
-            if (shapePreview) {
-                g_shapePreviewNode = shapePreview;
-
-                m_editorLayer->m_objectLayer->addChild(
-                    shapePreview,
-                    1000001
-                );
-            }
-
             // Lasso Tool preview.
             auto lassoPreview = CCDrawNode::create();
 
@@ -1162,9 +864,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                 m_editorLayer->m_objectLayer->addChild(
                     lassoPreview,
                     1000002
-                );
-
-                lasso_tool::setPreviewNode(lassoPreview);
+                );                lasso_tool::setPreviewNode(lassoPreview);
             }
 
             // Shape Presets preview.
@@ -1429,6 +1129,8 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                     clearBrushPreview();
 
                     updateBrushButtonVisual();
+                    updateLassoButtonVisual();
+                    updatePresetButtonVisual();
                 }
             }
         );
