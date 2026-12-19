@@ -53,6 +53,7 @@ std::string changeObjectValues(
     }
 
     bool hasRotation = false;
+    bool hasScale = false;
 
     for (size_t i = 0; i + 1 < parts.size(); i += 2) {
         try {
@@ -68,6 +69,7 @@ std::string changeObjectValues(
                 parts[i + 1] = fmt::format("{:.3f}", old + angle);
             }
             else if (parts[i] == "32") {
+                hasScale = true;
                 float old = std::stof(parts[i + 1]);
                 parts[i + 1] = fmt::format("{:.4f}", old * scale);
             }
@@ -85,6 +87,10 @@ std::string changeObjectValues(
 
     if (!hasRotation && std::abs(angle) > 0.001f) {
         result += fmt::format(",6,{:.3f}", angle);
+    }
+
+    if (!hasScale && std::abs(scale - 1.f) > 0.0001f) {
+        result += fmt::format(",32,{:.4f}", scale);
     }
 
     return result;
@@ -595,10 +601,11 @@ bool shapeBrushGenerate() {
 
     std::vector<StoredBrushSet> sets;
 
-    for (int index : g_shapeBrushSelectedSets) {
+    // One active set; distribution selects groups inside it.
+    if (!g_shapeBrushSelectedSets.empty()) {
         StoredBrushSet set;
 
-        if (loadStoredSet(index, set)) {
+        if (loadStoredSet(g_shapeBrushSelectedSets.front(), set)) {
             sets.push_back(std::move(set));
         }
     }
@@ -633,28 +640,9 @@ bool shapeBrushGenerate() {
     std::string allObjectData;
     size_t generatedCount = 0;
 
-    std::uniform_int_distribution<size_t> randomSet(
-        0,
-        sets.size() - 1
-    );
-
-    size_t sequentialSet = 0;
+    auto const& set = sets.front();
 
     for (auto const& placement : placements) {
-        size_t setIndex = 0;
-
-        if (g_shapeBrushSettings.distribution ==
-            ShapeBrushDistribution::Random) {
-
-            setIndex = randomSet(s_random);
-        }
-        else {
-            setIndex = sequentialSet % sets.size();
-            sequentialSet++;
-        }
-
-        auto const& set = sets[setIndex];
-
         if (set.groups.empty()) continue;
 
         size_t groupIndex = 0;
