@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "ArtStudioCore.hpp"
@@ -174,6 +173,7 @@ protected:
             updateBrushButtonVisual();
 
             lasso_tool::setActive(false);
+            updateLassoButtonVisual();
 
             shapeEditorReset();
 
@@ -182,6 +182,7 @@ protected:
 
             shape_presets::cancel();
             shape_presets::setActive(true);
+            updatePresetButtonVisual();
 
             this->onClose(nullptr);
         }, 0.38f);
