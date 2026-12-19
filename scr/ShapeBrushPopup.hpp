@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include "ShapeBrushGenerator.hpp"
@@ -6,6 +7,7 @@
 class ShapeBrushPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_status = nullptr;
+    CCLabelBMFont* m_setLabel = nullptr;
     CCLabelBMFont* m_modeLabel = nullptr;
     CCLabelBMFont* m_distributionLabel = nullptr;
     CCLabelBMFont* m_spacingLabel = nullptr;
@@ -13,14 +15,54 @@ protected:
     CCLabelBMFont* m_scaleLabel = nullptr;
     CCLabelBMFont* m_rotationLabel = nullptr;
 
-    std::vector<CCLabelBMFont*> m_setLabels;
+    int getSelectedSet() const {
+        if (g_shapeBrushSelectedSets.empty()) return -1;
+        return g_shapeBrushSelectedSets.front();
+    }
+
+    void selectSet(int index) {
+        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names", {}
+        );
+
+        g_shapeBrushSelectedSets.clear();
+
+        if (index >= 0 && index < static_cast<int>(names.size())) {
+            g_shapeBrushSelectedSets.push_back(index);
+        }
+
+        updateLabels();
+    }
+
+    void changeSet(int direction) {
+        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names", {}
+        );
+
+        if (names.empty()) {
+            selectSet(-1);
+            return;
+        }
+
+        int current = getSelectedSet();
+
+        if (current < 0 || current >= static_cast<int>(names.size())) {
+            current = 0;
+        }
+        else {
+            current = (current + direction + static_cast<int>(names.size()))
+                % static_cast<int>(names.size());
+        }
+
+        selectSet(current);
+    }
 
     void addButton(
         const char* text,
         float x,
         float y,
         std::function<void()> callback,
-        float scale = 0.32f
+        float scale = 0.30f
     ) {
         auto menu = CCMenu::create();
         menu->setPosition({x, y});
@@ -73,28 +115,19 @@ protected:
 
         if (m_spacingLabel) {
             m_spacingLabel->setString(
-                fmt::format(
-                    "SPACING: {:.0f}",
-                    g_shapeBrushSettings.spacing
-                ).c_str()
+                fmt::format("SPACING: {:.0f}", g_shapeBrushSettings.spacing).c_str()
             );
         }
 
         if (m_offsetLabel) {
             m_offsetLabel->setString(
-                fmt::format(
-                    "OFFSET: {:.0f}",
-                    g_shapeBrushSettings.offset
-                ).c_str()
+                fmt::format("OFFSET: {:.0f}", g_shapeBrushSettings.offset).c_str()
             );
         }
 
         if (m_scaleLabel) {
             m_scaleLabel->setString(
-                fmt::format(
-                    "SCALE: {:.2f}",
-                    g_shapeBrushSettings.scale
-                ).c_str()
+                fmt::format("SCALE: {:.2f}", g_shapeBrushSettings.scale).c_str()
             );
         }
 
@@ -107,109 +140,73 @@ protected:
         }
 
         auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            {}
+            "brush-set-names", {}
         );
 
-        for (size_t i = 0; i < m_setLabels.size(); i++) {
-            if (!m_setLabels[i]) continue;
+        int selected = getSelectedSet();
 
-            bool selected = std::find(
-                g_shapeBrushSelectedSets.begin(),
-                g_shapeBrushSelectedSets.end(),
-                static_cast<int>(i)
-            ) != g_shapeBrushSelectedSets.end();
-
-            std::string name =
-                i < names.size() ? names[i] : "UNKNOWN";
-
-            m_setLabels[i]->setString(
-                fmt::format(
-                    "{} {}",
-                    selected ? "[X]" : "[ ]",
-                    name
-                ).c_str()
-            );
+        if (m_setLabel) {
+            if (names.empty()) {
+                m_setLabel->setString("NO BRUSH SETS");
+            }
+            else if (selected < 0 || selected >= static_cast<int>(names.size())) {
+                m_setLabel->setString("SELECT A SET");
+            }
+            else {
+                m_setLabel->setString(
+                    fmt::format(
+                        "{} / {}: {}",
+                        selected + 1,
+                        names.size(),
+                        names[selected]
+                    ).c_str()
+                );
+            }
         }
 
         if (m_status) {
             m_status->setString(
-                fmt::format(
-                    "SELECTED SETS: {}",
-                    g_shapeBrushSelectedSets.size()
-                ).c_str()
+                selected >= 0 && selected < static_cast<int>(names.size())
+                    ? "ONE SET SELECTED"
+                    : "NO SET SELECTED"
             );
         }
     }
 
-    void addSetRow(size_t index, float y) {
-        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            {}
-        );
-
-        if (index >= names.size()) return;
-
-        auto label = CCLabelBMFont::create("", "bigFont.fnt");
-        label->setAnchorPoint({0.f, 0.5f});
-        label->setScale(0.28f);
-        label->setPosition({22.f, y});
-        m_mainLayer->addChild(label);
-
-        m_setLabels.push_back(label);
-
-        auto menu = CCMenu::create();
-        menu->setPosition({300.f, y});
-
-        auto sprite = ButtonSprite::create(
-            "TOGGLE", 55, 0, 0.25f, false,
-            "bigFont.fnt", "GJ_button_02.png", 0.f
-        );
-
-        auto button = CCMenuItemExt::createSpriteExtra(
-            sprite,
-            [this, index](CCMenuItemSpriteExtra*) {
-                auto it = std::find(
-                    g_shapeBrushSelectedSets.begin(),
-                    g_shapeBrushSelectedSets.end(),
-                    static_cast<int>(index)
-                );
-
-                if (it == g_shapeBrushSelectedSets.end()) {
-                    g_shapeBrushSelectedSets.push_back(
-                        static_cast<int>(index)
-                    );
-                }
-                else {
-                    g_shapeBrushSelectedSets.erase(it);
-                }
-
-                updateLabels();
-            }
-        );
-
-        menu->addChild(button);
-        m_mainLayer->addChild(menu);
-    }
-
     bool init() {
-        if (!Popup::init(360.f, 340.f)) return false;
+        if (!Popup::init(360.f, 245.f)) return false;
 
         setTitle("SHAPE BRUSH");
 
         auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            {}
+            "brush-set-names", {}
         );
 
-        float rowY = 280.f;
+        if (!names.empty()) {
+            int selected = getSelectedSet();
 
-        for (size_t i = 0; i < names.size() && i < 7; i++) {
-            addSetRow(i, rowY);
-            rowY -= 25.f;
+            if (selected < 0 || selected >= static_cast<int>(names.size())) {
+                selectSet(0);
+            }
+        }
+        else {
+            g_shapeBrushSelectedSets.clear();
         }
 
-        addButton("MODE", 75.f, 105.f, [this]() {
+        addButton("PREV", 65.f, 195.f, [this]() {
+            changeSet(-1);
+        }, 0.27f);
+
+        addButton("NEXT", 295.f, 195.f, [this]() {
+            changeSet(1);
+        }, 0.27f);
+
+        m_setLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_setLabel->setScale(0.31f);
+        m_setLabel->setPosition({180.f, 195.f});
+        m_mainLayer->addChild(m_setLabel);
+
+        addButton("MODE", 65.f, 145.f, [this]() {
             switch (g_shapeBrushSettings.mode) {
                 case ShapeBrushMode::Inside:
                     g_shapeBrushSettings.mode = ShapeBrushMode::Outside;
@@ -227,54 +224,81 @@ protected:
             updateLabels();
         });
 
-        addButton("TYPE", 180.f, 105.f, [this]() {
+        addButton("TYPE", 180.f, 145.f, [this]() {
             g_shapeBrushSettings.distribution =
                 g_shapeBrushSettings.distribution ==
                     ShapeBrushDistribution::Random
                     ? ShapeBrushDistribution::Sequential
                     : ShapeBrushDistribution::Random;
+
             updateLabels();
         });
 
-        addButton("ROTATE", 285.f, 105.f, [this]() {
+        addButton("ROTATE", 295.f, 145.f, [this]() {
             g_shapeBrushSettings.rotateToPath =
                 !g_shapeBrushSettings.rotateToPath;
+
             updateLabels();
         });
 
-        addButton("-", 45.f, 65.f, [this]() {
+        m_modeLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_modeLabel->setScale(0.24f);
+        m_modeLabel->setPosition({65.f, 165.f});
+        m_mainLayer->addChild(m_modeLabel);
+
+        m_distributionLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_distributionLabel->setScale(0.24f);
+        m_distributionLabel->setPosition({180.f, 165.f});
+        m_mainLayer->addChild(m_distributionLabel);
+
+        m_rotationLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_rotationLabel->setScale(0.22f);
+        m_rotationLabel->setPosition({295.f, 165.f});
+        m_mainLayer->addChild(m_rotationLabel);
+
+        addButton("-", 45.f, 90.f, [this]() {
             g_shapeBrushSettings.spacing =
                 std::max(8.f, g_shapeBrushSettings.spacing - 5.f);
             updateLabels();
         });
 
-        addButton("+", 115.f, 65.f, [this]() {
+        addButton("+", 115.f, 90.f, [this]() {
             g_shapeBrushSettings.spacing += 5.f;
             updateLabels();
         });
 
-        addButton("OFFSET -", 205.f, 65.f, [this]() {
+        addButton("OFFSET -", 205.f, 90.f, [this]() {
             g_shapeBrushSettings.offset -= 5.f;
             updateLabels();
         });
 
-        addButton("OFFSET +", 295.f, 65.f, [this]() {
+        addButton("OFFSET +", 295.f, 90.f, [this]() {
             g_shapeBrushSettings.offset += 5.f;
             updateLabels();
         });
 
-        addButton("SCALE -", 85.f, 30.f, [this]() {
+        m_spacingLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_spacingLabel->setScale(0.23f);
+        m_spacingLabel->setPosition({80.f, 112.f});
+        m_mainLayer->addChild(m_spacingLabel);
+
+        m_offsetLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_offsetLabel->setScale(0.23f);
+        m_offsetLabel->setPosition({260.f, 112.f});
+        m_mainLayer->addChild(m_offsetLabel);
+
+        addButton("SCALE -", 85.f, 42.f, [this]() {
             g_shapeBrushSettings.scale =
                 std::max(0.05f, g_shapeBrushSettings.scale - 0.1f);
             updateLabels();
         });
 
-        addButton("SCALE +", 185.f, 30.f, [this]() {
+        addButton("SCALE +", 185.f, 42.f, [this]() {
             g_shapeBrushSettings.scale += 0.1f;
             updateLabels();
         });
 
-        addButton("GENERATE", 290.f, 30.f, [this]() {
+        addButton("GENERATE", 290.f, 42.f, [this]() {
             if (!shapeBrushGenerate()) {
                 m_status->setString("GENERATION FAILED");
                 return;
@@ -283,39 +307,14 @@ protected:
             m_status->setString("GENERATED!");
         });
 
-        m_modeLabel = CCLabelBMFont::create("", "bigFont.fnt");
-        m_modeLabel->setScale(0.27f);
-        m_modeLabel->setPosition({75.f, 135.f});
-        m_mainLayer->addChild(m_modeLabel);
-
-        m_distributionLabel = CCLabelBMFont::create("", "bigFont.fnt");
-        m_distributionLabel->setScale(0.27f);
-        m_distributionLabel->setPosition({180.f, 135.f});
-        m_mainLayer->addChild(m_distributionLabel);
-
-        m_rotationLabel = CCLabelBMFont::create("", "bigFont.fnt");
-        m_rotationLabel->setScale(0.25f);
-        m_rotationLabel->setPosition({285.f, 135.f});
-        m_mainLayer->addChild(m_rotationLabel);
-
-        m_spacingLabel = CCLabelBMFont::create("", "bigFont.fnt");
-        m_spacingLabel->setScale(0.24f);
-        m_spacingLabel->setPosition({80.f, 85.f});
-        m_mainLayer->addChild(m_spacingLabel);
-
-        m_offsetLabel = CCLabelBMFont::create("", "bigFont.fnt");
-        m_offsetLabel->setScale(0.24f);
-        m_offsetLabel->setPosition({260.f, 85.f});
-        m_mainLayer->addChild(m_offsetLabel);
-
         m_scaleLabel = CCLabelBMFont::create("", "bigFont.fnt");
-        m_scaleLabel->setScale(0.25f);
-        m_scaleLabel->setPosition({135.f, 10.f});
+        m_scaleLabel->setScale(0.23f);
+        m_scaleLabel->setPosition({135.f, 18.f});
         m_mainLayer->addChild(m_scaleLabel);
 
         m_status = CCLabelBMFont::create("", "bigFont.fnt");
-        m_status->setScale(0.25f);
-        m_status->setPosition({180.f, 315.f});
+        m_status->setScale(0.23f);
+        m_status->setPosition({180.f, 225.f});
         m_mainLayer->addChild(m_status);
 
         updateLabels();
