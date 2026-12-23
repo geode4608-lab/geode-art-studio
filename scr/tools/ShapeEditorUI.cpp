@@ -1,4 +1,5 @@
 
+#include "../ArtStudioCore.hpp"
 #include "ShapeEditorUI.hpp"
 
 void updateShapeEditorPreview() {
@@ -17,18 +18,9 @@ void updateShapeEditorPreview() {
 
         for (auto const& triangle : triangles) {
             CCPoint points[3] = {
-                ccp(
-                    triangle.points[0].x,
-                    triangle.points[0].y
-                ),
-                ccp(
-                    triangle.points[1].x,
-                    triangle.points[1].y
-                ),
-                ccp(
-                    triangle.points[2].x,
-                    triangle.points[2].y
-                )
+                ccp(triangle.points[0].x, triangle.points[0].y),
+                ccp(triangle.points[1].x, triangle.points[1].y),
+                ccp(triangle.points[2].x, triangle.points[2].y)
             };
 
             preview->drawPolygon(
@@ -43,14 +35,8 @@ void updateShapeEditorPreview() {
 
     for (size_t i = 1; i < outline.size(); i++) {
         preview->drawSegment(
-            ccp(
-                outline[i - 1].x,
-                outline[i - 1].y
-            ),
-            ccp(
-                outline[i].x,
-                outline[i].y
-            ),
+            ccp(outline[i - 1].x, outline[i - 1].y),
+            ccp(outline[i].x, outline[i].y),
             2.f,
             ccc4f(0.15f, 0.85f, 1.f, 1.f)
         );
@@ -65,11 +51,7 @@ void updateShapeEditorPreview() {
     }
 
     if (g_shapeEditorEditing && g_shapePolygon.closed) {
-        for (
-            size_t i = 0;
-            i < g_shapePolygon.edgeControls.size();
-            i++
-        ) {
+        for (size_t i = 0; i < g_shapePolygon.edgeControls.size(); i++) {
             size_t next = (i + 1) % vertices.size();
 
             auto const& control = g_shapePolygon.edgeControls[i];
