@@ -30,7 +30,7 @@ namespace art_studio_ui {
 
         background->setColor(ccc3(155, 220, 255));
 
-        icon->setScale(0.82f);
+        icon->setScale(0.40f);
 
         background->addChildAtPosition(
             icon,
