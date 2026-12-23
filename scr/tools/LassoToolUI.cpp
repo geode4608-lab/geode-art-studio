@@ -1,5 +1,6 @@
 
 #include "LassoToolUI.hpp"
+#include "../LassoTool.hpp"
 
 static CCSprite* g_lassoButtonBackground = nullptr;
 
