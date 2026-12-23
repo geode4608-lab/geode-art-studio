@@ -52,7 +52,7 @@ namespace art_studio_ui {
 
         // Object Settings.
         addButton(
-            "Settings.png"_spr,
+            "ParameterTool.png"_spr,
             "allium-plus-object-settings",
             [](CCMenuItemSpriteExtra*) {
                 if (auto popup = ArtStudioPopup::create()) {
