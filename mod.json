@@ -13,12 +13,21 @@
   "developer": "NooftGD",
   "description": "Additional drawing tools for the Geometry Dash editor. DLC for the Allium Drawing Tool of some sort",
   "dependencies": {
-    "alphalaneous.editortab_api": ">=v3.0.0-beta.7",
-    "alk.allium": ">=1.0.13"
+    "alphalaneous.editortab_api": ">=v3.0.0-beta.7"
   },
   "resources": {
     "sprites": [
-      "resources/allium-plus-tab.png"
+      "resources/allium-plus-tab.png",
+      "resources/NeutralButton.png",
+      "resources/ButtonGlow.png",
+      "resources/BrushTool.png",
+      "resources/FillTool.png",
+      "resources/LassoTool.png",
+      "resources/ParameterTool.png",
+      "resources/PolygonTool.png",
+      "resources/Settings.png",
+      "resources/ShapeTool.png",
+      "resources/TextTool.png"
     ]
   }
 }
