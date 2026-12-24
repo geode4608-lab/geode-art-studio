@@ -228,6 +228,31 @@ protected:
         this->onClose(nullptr);
     }
 
+    // Принудительное создание текста из треугольников.
+    // Эта кнопка игнорирует выбранные Brush Sets.
+    void onTriangles() {
+        saveText();
+
+        // Если предпросмотр ещё не создан,
+        // сначала создаём его.
+        if (!textStudioIsActive()) {
+            if (!textStudioCreatePreview()) {
+                FLAlertLayer::create(
+                    "TEXT STUDIO",
+                    "Could not create the text. Check that a font is imported and the text is not empty.",
+                    "OK"
+                )->show();
+
+                return;
+            }
+        }
+
+        // Применяем текст именно как треугольники.
+        textStudioApply();
+
+        this->onClose(nullptr);
+    }
+
     bool init() {
         if (!Popup::init(340.f, 230.f)) {
             return false;
@@ -270,11 +295,8 @@ protected:
 
         m_textInput->setString(savedText);
 
-        addButton("IMPORT", 65.f, 75.f, [this]() {
-            openFontPicker();
-        });
-
-        addButton("PREV", 170.f, 75.f, [this]() {
+        // PREV теперь слева.
+        addButton("PREV", 65.f, 75.f, [this]() {
             auto paths = text_studio::getFontPaths();
 
             if (paths.empty()) return;
@@ -288,6 +310,11 @@ protected:
 
             text_studio::setSelectedFont(selected);
             updateFontInfo();
+        });
+
+        // IMPORT перемещена на место PREV.
+        addButton("IMPORT", 170.f, 75.f, [this]() {
+            openFontPicker();
         });
 
         addButton("NEXT", 275.f, 75.f, [this]() {
@@ -306,6 +333,7 @@ protected:
             updateFontInfo();
         });
 
+        // Нижний ряд: SETS, TRIANGLES, PREVIEW/APPLY.
         addButton(
             "SETS",
             75.f,
@@ -316,8 +344,17 @@ protected:
         );
 
         addButton(
+            "TRIANGLES",
+            170.f,
+            39.f,
+            [this]() {
+                onTriangles();
+            }
+        );
+
+        addButton(
             textStudioIsActive() ? "APPLY" : "PREVIEW",
-            245.f,
+            265.f,
             39.f,
             [this]() {
                 onPreviewOrApply();
