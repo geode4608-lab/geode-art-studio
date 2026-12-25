@@ -1,4 +1,3 @@
-
 #include "FillTool.hpp"
 
 #include <algorithm>
@@ -28,6 +27,7 @@ namespace {
 
     bool g_fillActive = false;
     CCSprite* g_fillButtonBackground = nullptr;
+    LevelEditorLayer* g_lastEditor = nullptr;
 
     enum class ObjectShape {
         Quad,
@@ -1020,47 +1020,172 @@ namespace {
 
 
     // --------------------------------------------------------
+    // CONTOUR SIMPLIFICATION
+    // --------------------------------------------------------
+
+    double pointLineDistanceSquared(
+        ShapePoint const& point,
+        ShapePoint const& start,
+        ShapePoint const& end
+    ) {
+        double dx = end.x - start.x;
+        double dy = end.y - start.y;
+        double lengthSquared = dx * dx + dy * dy;
+
+        if (lengthSquared <= 1e-12) {
+            return shape_editor::distanceSquared(point, start);
+        }
+
+        double t = std::clamp(
+            ((point.x - start.x) * dx + (point.y - start.y) * dy) /
+                lengthSquared,
+            0.0,
+            1.0
+        );
+
+        ShapePoint projection{
+            start.x + t * dx,
+            start.y + t * dy
+        };
+
+        return shape_editor::distanceSquared(point, projection);
+    }
+
+    std::vector<ShapePoint> simplifyOpenContour(
+        std::vector<ShapePoint> const& points,
+        double tolerance
+    ) {
+        if (points.size() <= 2) return points;
+
+        std::vector<bool> keep(points.size(), false);
+        keep.front() = true;
+        keep.back() = true;
+
+        std::vector<std::pair<std::size_t, std::size_t>> stack;
+        stack.push_back({0, points.size() - 1});
+
+        double toleranceSquared = tolerance * tolerance;
+
+        while (!stack.empty()) {
+            auto range = stack.back();
+            stack.pop_back();
+
+            std::size_t first = range.first;
+            std::size_t last = range.second;
+            if (last <= first + 1) continue;
+
+            double maximumDistance = toleranceSquared;
+            std::size_t farthest = first;
+
+            for (std::size_t i = first + 1; i < last; ++i) {
+                double distance = pointLineDistanceSquared(
+                    points[i],
+                    points[first],
+                    points[last]
+                );
+
+                if (distance > maximumDistance) {
+                    maximumDistance = distance;
+                    farthest = i;
+                }
+            }
+
+            if (farthest != first) {
+                keep[farthest] = true;
+                stack.push_back({first, farthest});
+                stack.push_back({farthest, last});
+            }
+        }
+
+        std::vector<ShapePoint> result;
+        result.reserve(points.size());
+
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            if (keep[i]) result.push_back(points[i]);
+        }
+
+        return result;
+    }
+
+    std::vector<ShapePoint> simplifyClosedContour(
+        std::vector<ShapePoint> const& polygon,
+        double tolerance
+    ) {
+        if (polygon.size() <= 3) return polygon;
+
+        // Разрезаем замкнутый контур на две открытые цепочки.
+        // Затем упрощаем обе алгоритмом Ramer-Douglas-Peucker.
+        std::size_t first = 0;
+        std::size_t opposite = 1;
+        double farthestDistance = 0.0;
+
+        for (std::size_t i = 1; i < polygon.size(); ++i) {
+            double distance = shape_editor::distanceSquared(polygon[first], polygon[i]);
+            if (distance > farthestDistance) {
+                farthestDistance = distance;
+                opposite = i;
+            }
+        }
+
+        first = opposite;
+        farthestDistance = 0.0;
+        opposite = (first + 1) % polygon.size();
+
+        for (std::size_t i = 0; i < polygon.size(); ++i) {
+            double distance = shape_editor::distanceSquared(polygon[first], polygon[i]);
+            if (distance > farthestDistance) {
+                farthestDistance = distance;
+                opposite = i;
+            }
+        }
+
+        std::vector<ShapePoint> firstArc;
+        for (std::size_t i = first;; i = (i + 1) % polygon.size()) {
+            firstArc.push_back(polygon[i]);
+            if (i == opposite) break;
+        }
+
+        std::vector<ShapePoint> secondArc;
+        for (std::size_t i = opposite;; i = (i + 1) % polygon.size()) {
+            secondArc.push_back(polygon[i]);
+            if (i == first) break;
+        }
+
+        auto simplifiedFirst = simplifyOpenContour(firstArc, tolerance);
+        auto simplifiedSecond = simplifyOpenContour(secondArc, tolerance);
+
+        std::vector<ShapePoint> result;
+        result.reserve(simplifiedFirst.size() + simplifiedSecond.size());
+        result.insert(result.end(), simplifiedFirst.begin(), simplifiedFirst.end());
+
+        // Концы второй дуги уже есть в первой, добавляем только внутренние точки.
+        for (std::size_t i = 1; i + 1 < simplifiedSecond.size(); ++i) {
+            result.push_back(simplifiedSecond[i]);
+        }
+
+        return result.size() >= 3 ? result : polygon;
+    }
+
+
+    // --------------------------------------------------------
     // SHAPE EDITOR
     // --------------------------------------------------------
 
     void applyPolygon(
         std::vector<ShapePoint> const& polygon
     ) {
-        shapeEditorReset();
+        // Уменьшаем число редактируемых вершин, сохраняя исходный контур,
+        // если упрощённый вариант вдруг окажется некорректным.
+        auto simplified = simplifyClosedContour(polygon, 2.5);
 
-        g_shapePolygon.vertices = polygon;
-
-        g_shapePolygon.edgeControls.clear();
-
-        g_shapePolygon.edgeControls.reserve(
-            polygon.size()
-        );
-
-        for (
-            std::size_t i = 0;
-            i < polygon.size();
-            ++i
+        if (
+            simplified.size() < 3 ||
+            !shape_editor::isValidPolygon(simplified)
         ) {
-            auto const& a = polygon[i];
-
-            auto const& b =
-                polygon[(i + 1) % polygon.size()];
-
-            g_shapePolygon.edgeControls.push_back({
-                (a.x + b.x) * 0.5,
-                (a.y + b.y) * 0.5
-            });
+            simplified = polygon;
         }
 
-        g_shapePolygon.closed = true;
-
-        g_shapeEditorActive = false;
-        g_shapeEditorEditing = true;
-
-        g_shapeEditSelectionType = 0;
-        g_shapeEditSelectionIndex = 0;
-
-        updateShapeEditorPreview();
+        shapeEditorAddFillDrawing(simplified);
     }
 
 }
@@ -1116,6 +1241,13 @@ namespace fill_tool {
 
             return false;
         }
+
+        // Чертежи относятся к конкретному открытому уровню.
+        // При переходе в другой LevelEditorLayer не переносим их туда.
+        if (g_lastEditor && g_lastEditor != editor) {
+            shapeEditorClearFillDrawings();
+        }
+        g_lastEditor = editor;
 
         // Получаем реальные контуры объектов уровня.
 
