@@ -40,6 +40,12 @@ extern cocos2d::CCDrawNode* g_shapePreviewNode;
 extern int g_shapeEditSelectionType;
 extern std::size_t g_shapeEditSelectionIndex;
 
+// Независимые чертежи, созданные Fill Tool.
+void shapeEditorAddFillDrawing(std::vector<ShapePoint> const& polygon);
+std::vector<ShapePolygon> const& shapeEditorGetFillDrawings();
+std::size_t shapeEditorGetActiveFillDrawingIndex();
+void shapeEditorClearFillDrawings();
+
 void shapeEditorReset();
 void shapeEditorUndo();
 void shapeEditorAddPoint(ShapePoint point);
