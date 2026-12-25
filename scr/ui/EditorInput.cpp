@@ -1,4 +1,3 @@
-
 #include "EditorInput.hpp"
 
 #include "../LassoTool.hpp"
@@ -7,11 +6,14 @@
 #include "../ShapeEditorCore.hpp"
 
 #include "../tools/BrushToolUI.hpp"
+#include "../GeometryBrush.hpp"
 
 #include <cmath>
 #include <set>
 
 BrushMode g_brushMode = BrushMode::Stamp;
+BrushSource g_brushSource = BrushSource::BlockSet;
+float g_geometryBrushWidth = 30.f;
 
 namespace editor_input {
 
@@ -125,9 +127,9 @@ namespace editor_input {
         ArtStudioEditorInputState& state,
         cocos2d::CCPoint snappedPosition
     ) {
-        if (!g_brushActive || g_brushSetData.empty()) {
-            return;
-        }
+        if (!g_brushActive) return;
+        if (g_brushSource == BrushSource::Geometry) return;
+        if (g_brushSetData.empty()) return;
 
         if (g_brushStampGroups.empty()) return;
 
@@ -466,10 +468,7 @@ namespace editor_input {
                 color
             );
         }
-    }
-
-
-    // --------------------------------------------------------
+    }    // --------------------------------------------------------
     // CATMULL-ROM CURVE
     // --------------------------------------------------------
 
@@ -637,6 +636,23 @@ namespace editor_input {
     ) {
         if (!editor || path.empty()) return;
         if (!editor->m_editorLayer) return;
+
+        // Геометрическая кисть обрабатывает весь путь
+        // как единую линию из прямоугольников и соединений.
+        if (g_brushSource == BrushSource::Geometry) {
+            geometry_brush::draw(
+                editor->m_editorLayer,
+                path,
+                g_geometryBrushWidth
+            );
+
+            if (g_brushPreviewNode) {
+                g_brushPreviewNode->clear();
+            }
+
+            return;
+        }
+
         if (!editor->m_editorLayer->m_drawGridLayer) return;
 
         float gridSize =
@@ -860,10 +876,7 @@ namespace editor_input {
             point.x,
             point.y
         });
-    }
-
-
-    // --------------------------------------------------------
+    }    // --------------------------------------------------------
     // SHAPE PRESETS
     // --------------------------------------------------------
 
@@ -1050,7 +1063,14 @@ namespace editor_input {
         state.brushTouchID = touch->getID();
         state.brushHasLastCell = false;
 
-        if (g_brushMode == BrushMode::Stamp) {
+        if (
+            g_brushMode == BrushMode::Stamp &&
+            g_brushSource == BrushSource::Geometry
+        ) {
+            s_brushPath.clear();
+            addBrushPathPoint(editor, state, touch, true);
+        }
+        else if (g_brushMode == BrushMode::Stamp) {
             paintAtTouch(
                 editor,
                 state,
@@ -1161,7 +1181,13 @@ namespace editor_input {
             return false;
         }
 
-        if (g_brushMode == BrushMode::Stamp) {
+        if (
+            g_brushMode == BrushMode::Stamp &&
+            g_brushSource == BrushSource::Geometry
+        ) {
+            addBrushPathPoint(editor, state, touch, false);
+        }
+        else if (g_brushMode == BrushMode::Stamp) {
             paintAtTouch(
                 editor,
                 state,
@@ -1285,7 +1311,13 @@ namespace editor_input {
             return false;
         }
 
-        if (g_brushMode == BrushMode::Line) {
+        if (
+            g_brushMode == BrushMode::Line ||
+            (
+                g_brushMode == BrushMode::Stamp &&
+                g_brushSource == BrushSource::Geometry
+            )
+        ) {
             addBrushPathPoint(
                 editor,
                 state,
