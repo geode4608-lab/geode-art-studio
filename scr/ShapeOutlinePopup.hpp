@@ -1,0 +1,254 @@
+#pragma once
+
+#include "ArtStudioCore.hpp"
+#include "ShapeOutlineGenerator.hpp"
+
+#include <vector>
+#include <string>
+
+class ShapeOutlinePopup : public geode::Popup {
+protected:
+    CCLabelBMFont* m_toggleLabel = nullptr;
+    CCLabelBMFont* m_setLabel = nullptr;
+    CCLabelBMFont* m_sizeLabel = nullptr;
+    CCLabelBMFont* m_spacingLabel = nullptr;
+
+    void addButton(
+        const char* text,
+        float x,
+        float y,
+        std::function<void()> callback
+    ) {
+        auto menu = CCMenu::create();
+        menu->setPosition({x, y});
+
+        auto sprite = ButtonSprite::create(
+            text,
+            75,
+            0,
+            0.30f,
+            false,
+            "bigFont.fnt",
+            "GJ_button_01.png",
+            0.f
+        );
+
+        auto button = CCMenuItemExt::createSpriteExtra(
+            sprite,
+            [callback](CCMenuItemSpriteExtra*) {
+                callback();
+            }
+        );
+
+        menu->addChild(button);
+        m_mainLayer->addChild(menu);
+    }
+
+    std::vector<std::string> getSetNames() {
+        return Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            {}
+        );
+    }
+
+    void updateLabels() {
+        if (m_toggleLabel) {
+            m_toggleLabel->setString(
+                g_shapeOutlineSettings.enabled
+                    ? "OUTLINE: ON"
+                    : "OUTLINE: OFF"
+            );
+        }
+
+        auto names = getSetNames();
+
+        if (m_setLabel) {
+            int index = g_shapeOutlineSettings.brushSet;
+
+            if (
+                index < 0 ||
+                index >= static_cast<int>(names.size())
+            ) {
+                m_setLabel->setString("NO BRUSH SET");
+            }
+            else {
+                m_setLabel->setString(
+                    fmt::format(
+                        "{} / {}: {}",
+                        index + 1,
+                        names.size(),
+                        names[index]
+                    ).c_str()
+                );
+            }
+        }
+
+        if (m_sizeLabel) {
+            m_sizeLabel->setString(
+                fmt::format(
+                    "SIZE: {:.2f}",
+                    g_shapeOutlineSettings.scale
+                ).c_str()
+            );
+        }
+
+        if (m_spacingLabel) {
+            m_spacingLabel->setString(
+                fmt::format(
+                    "GAP: {:.0f}",
+                    g_shapeOutlineSettings.spacing
+                ).c_str()
+            );
+        }
+
+        saveShapeOutlineSettings();
+    }
+
+    void changeSet(int direction) {
+        auto names = getSetNames();
+
+        if (names.empty()) {
+            g_shapeOutlineSettings.brushSet = -1;
+            updateLabels();
+            return;
+        }
+
+        int current = g_shapeOutlineSettings.brushSet;
+
+        if (
+            current < 0 ||
+            current >= static_cast<int>(names.size())
+        ) {
+            current = 0;
+        }
+        else {
+            current = (
+                current +
+                direction +
+                static_cast<int>(names.size())
+            ) % static_cast<int>(names.size());
+        }
+
+        g_shapeOutlineSettings.brushSet = current;
+
+        updateLabels();
+    }
+
+    bool init() {
+        if (!Popup::init(330.f, 260.f)) {
+            return false;
+        }
+
+        setTitle("POLYGON OUTLINE");
+
+        loadShapeOutlineSettings();
+
+        addButton("TOGGLE", 165.f, 205.f, [this]() {
+            g_shapeOutlineSettings.enabled =
+                !g_shapeOutlineSettings.enabled;
+
+            updateLabels();
+        });
+
+        m_toggleLabel = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
+
+        m_toggleLabel->setScale(0.30f);
+        m_toggleLabel->setPosition({165.f, 185.f});
+        m_mainLayer->addChild(m_toggleLabel);
+
+        addButton("PREV", 65.f, 145.f, [this]() {
+            changeSet(-1);
+        });
+
+        addButton("NEXT", 265.f, 145.f, [this]() {
+            changeSet(1);
+        });
+
+        m_setLabel = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
+
+        m_setLabel->setScale(0.27f);
+        m_setLabel->setPosition({165.f, 145.f});
+        m_mainLayer->addChild(m_setLabel);
+
+        addButton("SIZE -", 75.f, 90.f, [this]() {
+            g_shapeOutlineSettings.scale =
+                std::max(
+                    0.05f,
+                    g_shapeOutlineSettings.scale - 0.1f
+                );
+
+            updateLabels();
+        });
+
+        addButton("SIZE +", 255.f, 90.f, [this]() {
+            g_shapeOutlineSettings.scale =
+                std::min(
+                    10.f,
+                    g_shapeOutlineSettings.scale + 0.1f
+                );
+
+            updateLabels();
+        });
+
+        m_sizeLabel = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
+
+        m_sizeLabel->setScale(0.28f);
+        m_sizeLabel->setPosition({165.f, 90.f});
+        m_mainLayer->addChild(m_sizeLabel);
+
+        addButton("GAP -", 75.f, 35.f, [this]() {
+            g_shapeOutlineSettings.spacing =
+                std::max(
+                    4.f,
+                    g_shapeOutlineSettings.spacing - 4.f
+                );
+
+            updateLabels();
+        });
+
+        addButton("GAP +", 255.f, 35.f, [this]() {
+            g_shapeOutlineSettings.spacing =
+                std::min(
+                    200.f,
+                    g_shapeOutlineSettings.spacing + 4.f
+                );
+
+            updateLabels();
+        });
+
+        m_spacingLabel = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
+
+        m_spacingLabel->setScale(0.28f);
+        m_spacingLabel->setPosition({165.f, 35.f});
+        m_mainLayer->addChild(m_spacingLabel);
+
+        updateLabels();
+
+        return true;
+    }
+
+public:
+    static ShapeOutlinePopup* create() {
+        auto ret = new ShapeOutlinePopup();
+
+        if (ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+
+        delete ret;
+        return nullptr;
+    }
+};
