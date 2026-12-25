@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include "ArtStudioCore.hpp"
@@ -10,6 +11,7 @@
 class ShapeOutlinePopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_toggleLabel = nullptr;
+    CCLabelBMFont* m_typeLabel = nullptr;
     CCLabelBMFont* m_setLabel = nullptr;
     CCLabelBMFont* m_sizeLabel = nullptr;
     CCLabelBMFont* m_spacingLabel = nullptr;
@@ -62,6 +64,14 @@ protected:
             );
         }
 
+        if (m_typeLabel) {
+            m_typeLabel->setString(
+                g_shapeOutlineSettings.polygonMode
+                    ? "TYPE: POLYGON"
+                    : "TYPE: BRUSH SET"
+            );
+        }
+
         auto names = getSetNames();
 
         if (m_setLabel) {
@@ -87,10 +97,15 @@ protected:
 
         if (m_sizeLabel) {
             m_sizeLabel->setString(
-                fmt::format(
-                    "SIZE: {:.2f}",
-                    g_shapeOutlineSettings.scale
-                ).c_str()
+                g_shapeOutlineSettings.polygonMode
+                    ? fmt::format(
+                        "WIDTH: {:.2f}",
+                        g_shapeOutlineSettings.scale * 30.f
+                    ).c_str()
+                    : fmt::format(
+                        "SIZE: {:.2f}",
+                        g_shapeOutlineSettings.scale
+                    ).c_str()
             );
         }
 
@@ -113,6 +128,7 @@ protected:
         }
 
         saveShapeOutlineSettings();
+        saveShapeOutlineMode();
     }
 
     void changeSet(int direction) {
@@ -153,8 +169,9 @@ protected:
         setTitle("POLYGON OUTLINE");
 
         loadShapeOutlineSettings();
+        loadShapeOutlineMode();
 
-        addButton("TOGGLE", 165.f, 275.f, [this]() {
+        addButton("TOGGLE", 165.f, 285.f, [this]() {
             g_shapeOutlineSettings.enabled =
                 !g_shapeOutlineSettings.enabled;
 
@@ -166,15 +183,31 @@ protected:
             "bigFont.fnt"
         );
 
-        m_toggleLabel->setScale(0.30f);
-        m_toggleLabel->setPosition({165.f, 255.f});
+        m_toggleLabel->setScale(0.28f);
+        m_toggleLabel->setPosition({165.f, 265.f});
         m_mainLayer->addChild(m_toggleLabel);
 
-        addButton("PREV", 65.f, 215.f, [this]() {
+        addButton("CHANGE TYPE", 165.f, 225.f, [this]() {
+            g_shapeOutlineSettings.polygonMode =
+                !g_shapeOutlineSettings.polygonMode;
+
+            updateLabels();
+        });
+
+        m_typeLabel = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
+
+        m_typeLabel->setScale(0.27f);
+        m_typeLabel->setPosition({165.f, 205.f});
+        m_mainLayer->addChild(m_typeLabel);
+
+        addButton("PREV", 65.f, 165.f, [this]() {
             changeSet(-1);
         });
 
-        addButton("NEXT", 265.f, 215.f, [this]() {
+        addButton("NEXT", 265.f, 165.f, [this]() {
             changeSet(1);
         });
 
@@ -183,11 +216,11 @@ protected:
             "bigFont.fnt"
         );
 
-        m_setLabel->setScale(0.27f);
-        m_setLabel->setPosition({165.f, 215.f});
+        m_setLabel->setScale(0.24f);
+        m_setLabel->setPosition({165.f, 165.f});
         m_mainLayer->addChild(m_setLabel);
 
-        addButton("SIZE -", 75.f, 165.f, [this]() {
+        addButton("SIZE -", 75.f, 115.f, [this]() {
             g_shapeOutlineSettings.scale =
                 std::max(
                     0.05f,
@@ -197,7 +230,7 @@ protected:
             updateLabels();
         });
 
-        addButton("SIZE +", 255.f, 165.f, [this]() {
+        addButton("SIZE +", 255.f, 115.f, [this]() {
             g_shapeOutlineSettings.scale =
                 std::min(
                     10.f,
@@ -212,11 +245,11 @@ protected:
             "bigFont.fnt"
         );
 
-        m_sizeLabel->setScale(0.28f);
-        m_sizeLabel->setPosition({165.f, 165.f});
+        m_sizeLabel->setScale(0.27f);
+        m_sizeLabel->setPosition({165.f, 115.f});
         m_mainLayer->addChild(m_sizeLabel);
 
-        addButton("GAP -", 75.f, 115.f, [this]() {
+        addButton("GAP -", 75.f, 75.f, [this]() {
             g_shapeOutlineSettings.spacing =
                 std::max(
                     4.f,
@@ -226,7 +259,7 @@ protected:
             updateLabels();
         });
 
-        addButton("GAP +", 255.f, 115.f, [this]() {
+        addButton("GAP +", 255.f, 75.f, [this]() {
             g_shapeOutlineSettings.spacing =
                 std::min(
                     200.f,
@@ -241,11 +274,11 @@ protected:
             "bigFont.fnt"
         );
 
-        m_spacingLabel->setScale(0.28f);
-        m_spacingLabel->setPosition({165.f, 115.f});
+        m_spacingLabel->setScale(0.27f);
+        m_spacingLabel->setPosition({165.f, 75.f});
         m_mainLayer->addChild(m_spacingLabel);
 
-        addButton("OFFSET -", 75.f, 65.f, [this]() {
+        addButton("OFFSET -", 75.f, 35.f, [this]() {
             g_shapeOutlineSettings.offset =
                 std::max(
                     -200.f,
@@ -255,7 +288,7 @@ protected:
             updateLabels();
         });
 
-        addButton("OFFSET +", 255.f, 65.f, [this]() {
+        addButton("OFFSET +", 255.f, 35.f, [this]() {
             g_shapeOutlineSettings.offset =
                 std::min(
                     200.f,
@@ -270,8 +303,8 @@ protected:
             "bigFont.fnt"
         );
 
-        m_offsetLabel->setScale(0.28f);
-        m_offsetLabel->setPosition({165.f, 65.f});
+        m_offsetLabel->setScale(0.27f);
+        m_offsetLabel->setPosition({165.f, 35.f});
         m_mainLayer->addChild(m_offsetLabel);
 
         updateLabels();
