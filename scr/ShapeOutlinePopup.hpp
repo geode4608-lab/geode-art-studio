@@ -3,8 +3,9 @@
 #include "ArtStudioCore.hpp"
 #include "ShapeOutlineGenerator.hpp"
 
-#include <vector>
+#include <algorithm>
 #include <string>
+#include <vector>
 
 class ShapeOutlinePopup : public geode::Popup {
 protected:
@@ -12,6 +13,7 @@ protected:
     CCLabelBMFont* m_setLabel = nullptr;
     CCLabelBMFont* m_sizeLabel = nullptr;
     CCLabelBMFont* m_spacingLabel = nullptr;
+    CCLabelBMFont* m_offsetLabel = nullptr;
 
     void addButton(
         const char* text,
@@ -101,6 +103,15 @@ protected:
             );
         }
 
+        if (m_offsetLabel) {
+            m_offsetLabel->setString(
+                fmt::format(
+                    "OFFSET: {:.0f}",
+                    g_shapeOutlineSettings.offset
+                ).c_str()
+            );
+        }
+
         saveShapeOutlineSettings();
     }
 
@@ -135,7 +146,7 @@ protected:
     }
 
     bool init() {
-        if (!Popup::init(330.f, 260.f)) {
+        if (!Popup::init(330.f, 320.f)) {
             return false;
         }
 
@@ -143,7 +154,7 @@ protected:
 
         loadShapeOutlineSettings();
 
-        addButton("TOGGLE", 165.f, 205.f, [this]() {
+        addButton("TOGGLE", 165.f, 275.f, [this]() {
             g_shapeOutlineSettings.enabled =
                 !g_shapeOutlineSettings.enabled;
 
@@ -156,14 +167,14 @@ protected:
         );
 
         m_toggleLabel->setScale(0.30f);
-        m_toggleLabel->setPosition({165.f, 185.f});
+        m_toggleLabel->setPosition({165.f, 255.f});
         m_mainLayer->addChild(m_toggleLabel);
 
-        addButton("PREV", 65.f, 145.f, [this]() {
+        addButton("PREV", 65.f, 215.f, [this]() {
             changeSet(-1);
         });
 
-        addButton("NEXT", 265.f, 145.f, [this]() {
+        addButton("NEXT", 265.f, 215.f, [this]() {
             changeSet(1);
         });
 
@@ -173,10 +184,10 @@ protected:
         );
 
         m_setLabel->setScale(0.27f);
-        m_setLabel->setPosition({165.f, 145.f});
+        m_setLabel->setPosition({165.f, 215.f});
         m_mainLayer->addChild(m_setLabel);
 
-        addButton("SIZE -", 75.f, 90.f, [this]() {
+        addButton("SIZE -", 75.f, 165.f, [this]() {
             g_shapeOutlineSettings.scale =
                 std::max(
                     0.05f,
@@ -186,7 +197,7 @@ protected:
             updateLabels();
         });
 
-        addButton("SIZE +", 255.f, 90.f, [this]() {
+        addButton("SIZE +", 255.f, 165.f, [this]() {
             g_shapeOutlineSettings.scale =
                 std::min(
                     10.f,
@@ -202,10 +213,10 @@ protected:
         );
 
         m_sizeLabel->setScale(0.28f);
-        m_sizeLabel->setPosition({165.f, 90.f});
+        m_sizeLabel->setPosition({165.f, 165.f});
         m_mainLayer->addChild(m_sizeLabel);
 
-        addButton("GAP -", 75.f, 35.f, [this]() {
+        addButton("GAP -", 75.f, 115.f, [this]() {
             g_shapeOutlineSettings.spacing =
                 std::max(
                     4.f,
@@ -215,7 +226,7 @@ protected:
             updateLabels();
         });
 
-        addButton("GAP +", 255.f, 35.f, [this]() {
+        addButton("GAP +", 255.f, 115.f, [this]() {
             g_shapeOutlineSettings.spacing =
                 std::min(
                     200.f,
@@ -231,8 +242,37 @@ protected:
         );
 
         m_spacingLabel->setScale(0.28f);
-        m_spacingLabel->setPosition({165.f, 35.f});
+        m_spacingLabel->setPosition({165.f, 115.f});
         m_mainLayer->addChild(m_spacingLabel);
+
+        addButton("OFFSET -", 75.f, 65.f, [this]() {
+            g_shapeOutlineSettings.offset =
+                std::max(
+                    -200.f,
+                    g_shapeOutlineSettings.offset - 2.f
+                );
+
+            updateLabels();
+        });
+
+        addButton("OFFSET +", 255.f, 65.f, [this]() {
+            g_shapeOutlineSettings.offset =
+                std::min(
+                    200.f,
+                    g_shapeOutlineSettings.offset + 2.f
+                );
+
+            updateLabels();
+        });
+
+        m_offsetLabel = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
+
+        m_offsetLabel->setScale(0.28f);
+        m_offsetLabel->setPosition({165.f, 65.f});
+        m_mainLayer->addChild(m_offsetLabel);
 
         updateLabels();
 
