@@ -7,11 +7,11 @@
 
 struct ShapeOutlineSettings {
     bool enabled = false;
-
     int brushSet = -1;
 
     float spacing = 24.f;
     float scale = 1.f;
+    float offset = 0.f;
 };
 
 extern ShapeOutlineSettings g_shapeOutlineSettings;
@@ -21,4 +21,12 @@ void saveShapeOutlineSettings();
 
 bool shapeOutlineGenerateFromTriangles(
     std::vector<ShapeTriangle> const& triangles
+);
+
+bool shapeOutlineGenerateFromContours(
+    std::vector<std::vector<ShapePoint>> const& contours
+);
+
+bool shapeOutlineGenerateFromPolygon(
+    std::vector<ShapePoint> const& polygon
 );
