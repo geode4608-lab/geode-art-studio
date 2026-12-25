@@ -3,6 +3,7 @@
 #include "ArtStudioCore.hpp"
 #include "ShapeEditorCore.hpp"
 #include "ShapeBrushPopup.hpp"
+#include "ShapeOutlinePopup.hpp"
 
 class ShapeEditorPopup : public geode::Popup {
 protected:
@@ -119,6 +120,14 @@ protected:
 
         addButton("SHAPE BRUSH", 220.f, 115.f, [this]() {
             auto popup = ShapeBrushPopup::create();
+
+            if (popup) {
+                popup->show();
+            }
+        });
+
+        addButton("OUTLINE", 150.f, 65.f, [this]() {
+            auto popup = ShapeOutlinePopup::create();
 
             if (popup) {
                 popup->show();
