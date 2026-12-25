@@ -2,6 +2,7 @@
 #include "EditorInput.hpp"
 
 #include "../LassoTool.hpp"
+#include "../FillTool.hpp"
 #include "../ShapePresets.hpp"
 #include "../ShapeEditorCore.hpp"
 
@@ -21,6 +22,7 @@ namespace editor_input {
         state.brushTouchID = -1;
         state.shapeTouchID = -1;
         state.lassoTouchID = -1;
+        state.fillTouchID = -1;
 
         state.brushHasLastCell = false;
 
@@ -462,6 +464,24 @@ namespace editor_input {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+        // Fill Tool.
+        if (fill_tool::isActive()) {
+            if (state.fillTouchID != -1) {
+                return true;
+            }
+
+            if (
+                !editor ||
+                !editor->m_editorLayer ||
+                !editor->m_editorLayer->m_objectLayer
+            ) {
+                return true;
+            }
+
+            state.fillTouchID = touch->getID();
+            return true;
+        }
+
         // Shape Presets.
         if (shape_presets::isActive()) {
             if (state.shapeTouchID != -1) {
@@ -583,6 +603,14 @@ namespace editor_input {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+        // Fill Tool: это инструмент одиночного нажатия.
+        if (
+            fill_tool::isActive() &&
+            touch->getID() == state.fillTouchID
+        ) {
+            return true;
+        }
+
         // Shape Presets.
         if (
             shape_presets::isActive() &&
@@ -666,6 +694,28 @@ namespace editor_input {
         cocos2d::CCTouch* touch,
         cocos2d::CCEvent* event
     ) {
+        // Fill Tool.
+        if (touch->getID() == state.fillTouchID) {
+            state.fillTouchID = -1;
+
+            if (!fill_tool::isActive()) {
+                return true;
+            }
+
+            cocos2d::CCPoint point;
+
+            if (!getObjectPoint(editor, touch, point)) {
+                return true;
+            }
+
+            fill_tool::generateAt({
+                point.x,
+                point.y
+            });
+
+            return true;
+        }
+
         // Shape Presets.
         if (
             shape_presets::isActive() &&
