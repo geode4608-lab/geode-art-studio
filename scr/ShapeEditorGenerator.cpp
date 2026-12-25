@@ -1,3 +1,4 @@
+
 #include "ShapeEditorCore.hpp"
 #include "ShapeOutlineGenerator.hpp"
 
@@ -122,7 +123,6 @@ bool shapeEditorGenerateTriangles() {
         return false;
     }
 
-    // Сначала создаём и связываем заливку.
     if (ui) {
         ui->deselectAll();
         ui->selectObjects(objects, false);
@@ -139,9 +139,7 @@ bool shapeEditorGenerateTriangles() {
         );
     }
 
-    // Затем создаём обводку.
-    // Она получает отдельную Link-группу.
-    if (!shapeOutlineGenerateFromTriangles(triangles)) {
+    if (!shapeOutlineGenerateConfiguredFromTriangles(triangles)) {
         log::warn(
             "Polygon was generated, but its outline could not be created"
         );
