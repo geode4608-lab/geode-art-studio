@@ -1,4 +1,3 @@
-
 #include "ToolBar.hpp"
 #include "UIHelpers.hpp"
 #include "EditorInput.hpp"
@@ -56,9 +55,7 @@ namespace art_studio_ui {
         };
 
 
-        // ----------------------------------------------------
         // OBJECT BRUSH SETTINGS — FIRST BUTTON
-        // ----------------------------------------------------
 
         addButton(
             "Settings.png"_spr,
@@ -71,9 +68,7 @@ namespace art_studio_ui {
         );
 
 
-        // ----------------------------------------------------
         // OBJECT SETTINGS
-        // ----------------------------------------------------
 
         addButton(
             "ParameterTool.png"_spr,
@@ -86,15 +81,33 @@ namespace art_studio_ui {
         );
 
 
-        // ----------------------------------------------------
         // OBJECT BRUSH
-        // ----------------------------------------------------
 
         addButton(
             "BrushTool.png"_spr,
             "allium-plus-object-brush",
             [](CCMenuItemSpriteExtra*) {
-                if (!g_brushActive) {
+                g_brushSource = static_cast<BrushSource>(
+                    std::clamp(
+                        Mod::get()->getSavedValue<int>("brush-source", 0),
+                        0,
+                        1
+                    )
+                );
+
+                g_geometryBrushWidth = std::clamp(
+                    Mod::get()->getSavedValue<float>(
+                        "brush-geometry-width",
+                        30.f
+                    ),
+                    3.f,
+                    300.f
+                );
+
+                if (
+                    !g_brushActive &&
+                    g_brushSource == BrushSource::BlockSet
+                ) {
                     if (!loadSelectedBrushSet()) {
                         if (auto popup = ObjectBrushPopup::create()) {
                             popup->show();
@@ -111,9 +124,7 @@ namespace art_studio_ui {
         );
 
 
-        // ----------------------------------------------------
         // SHAPE EDITOR
-        // ----------------------------------------------------
 
         addButton(
             "PolygonTool.png"_spr,
@@ -126,9 +137,7 @@ namespace art_studio_ui {
         );
 
 
-        // ----------------------------------------------------
         // SHAPE PRESETS
-        // ----------------------------------------------------
 
         addButton(
             "ShapeTool.png"_spr,
@@ -149,9 +158,7 @@ namespace art_studio_ui {
         );
 
 
-        // ----------------------------------------------------
         // LASSO TOOL
-        // ----------------------------------------------------
 
         addButton(
             "LassoTool.png"_spr,
@@ -181,9 +188,7 @@ namespace art_studio_ui {
         );
 
 
-        // ----------------------------------------------------
         // FILL TOOL
-        // ----------------------------------------------------
 
         addButton(
             "FillTool.png"_spr,
@@ -209,9 +214,7 @@ namespace art_studio_ui {
         );
 
 
-        // ----------------------------------------------------
         // TEXT STUDIO
-        // ----------------------------------------------------
 
         addButton(
             "TextTool.png"_spr,
