@@ -12,6 +12,7 @@ namespace {
 
 constexpr double SIMPLIFY_TOLERANCE = 1.25;
 constexpr double MIDPOINT_EPSILON = 0.0001;
+constexpr int CURVE_SEGMENTS = 12;
 
 double distanceSquared(
     ShapePoint const& a,
@@ -30,8 +31,7 @@ double pointSegmentDistanceSquared(
     double dx = end.x - start.x;
     double dy = end.y - start.y;
 
-    double lengthSquared =
-        dx * dx + dy * dy;
+    double lengthSquared = dx * dx + dy * dy;
 
     if (lengthSquared <= 1e-12) {
         return distanceSquared(point, start);
@@ -49,10 +49,7 @@ double pointSegmentDistanceSquared(
         start.y + dy * t
     };
 
-    return distanceSquared(
-        point,
-        projection
-    );
+    return distanceSquared(point, projection);
 }
 
 std::vector<ShapePoint> simplifyOpen(
@@ -63,23 +60,14 @@ std::vector<ShapePoint> simplifyOpen(
         return points;
     }
 
-    double toleranceSquared =
-        tolerance * tolerance;
+    double toleranceSquared = tolerance * tolerance;
 
-    std::vector<bool> keep(
-        points.size(),
-        false
-    );
-
+    std::vector<bool> keep(points.size(), false);
     keep.front() = true;
     keep.back() = true;
 
     std::vector<std::pair<std::size_t, std::size_t>> stack;
-
-    stack.push_back({
-        0,
-        points.size() - 1
-    });
+    stack.push_back({0, points.size() - 1});
 
     while (!stack.empty()) {
         auto range = stack.back();
@@ -92,22 +80,15 @@ std::vector<ShapePoint> simplifyOpen(
             continue;
         }
 
-        double maximumDistance =
-            toleranceSquared;
-
+        double maximumDistance = toleranceSquared;
         std::size_t maximumIndex = last;
 
-        for (
-            std::size_t i = first + 1;
-            i < last;
-            ++i
-        ) {
-            double distance =
-                pointSegmentDistanceSquared(
-                    points[i],
-                    points[first],
-                    points[last]
-                );
+        for (std::size_t i = first + 1; i < last; ++i) {
+            double distance = pointSegmentDistanceSquared(
+                points[i],
+                points[first],
+                points[last]
+            );
 
             if (distance > maximumDistance) {
                 maximumDistance = distance;
@@ -121,25 +102,14 @@ std::vector<ShapePoint> simplifyOpen(
 
         keep[maximumIndex] = true;
 
-        stack.push_back({
-            first,
-            maximumIndex
-        });
-
-        stack.push_back({
-            maximumIndex,
-            last
-        });
+        stack.push_back({first, maximumIndex});
+        stack.push_back({maximumIndex, last});
     }
 
     std::vector<ShapePoint> result;
     result.reserve(points.size());
 
-    for (
-        std::size_t i = 0;
-        i < points.size();
-        ++i
-    ) {
+    for (std::size_t i = 0; i < points.size(); ++i) {
         if (keep[i]) {
             result.push_back(points[i]);
         }
@@ -156,24 +126,15 @@ std::vector<ShapePoint> simplifyClosed(
         return points;
     }
 
-    // Ищем точку, наиболее удалённую от первой.
-    // Она разделит замкнутый контур на две открытые цепочки.
-
     std::size_t first = 0;
     std::size_t opposite = 1;
-
     double maximumDistance = 0.0;
 
-    for (
-        std::size_t i = 1;
-        i < points.size();
-        ++i
-    ) {
-        double distance =
-            distanceSquared(
-                points[first],
-                points[i]
-            );
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        double distance = distanceSquared(
+            points[first],
+            points[i]
+        );
 
         if (distance > maximumDistance) {
             maximumDistance = distance;
@@ -188,7 +149,6 @@ std::vector<ShapePoint> simplifyClosed(
     std::vector<ShapePoint> firstChain;
     std::vector<ShapePoint> secondChain;
 
-    // Первая половина контура.
     for (
         std::size_t i = first;
         ;
@@ -201,7 +161,6 @@ std::vector<ShapePoint> simplifyClosed(
         }
     }
 
-    // Вторая половина контура.
     for (
         std::size_t i = opposite;
         ;
@@ -231,7 +190,6 @@ std::vector<ShapePoint> simplifyClosed(
         simplifiedSecond.size()
     );
 
-    // Не дублируем общие конечные точки цепочек.
     for (auto const& point : simplifiedFirst) {
         result.push_back(point);
     }
@@ -242,9 +200,7 @@ std::vector<ShapePoint> simplifyClosed(
             i + 1 < simplifiedSecond.size();
             ++i
         ) {
-            result.push_back(
-                simplifiedSecond[i]
-            );
+            result.push_back(simplifiedSecond[i]);
         }
     }
 
@@ -255,43 +211,57 @@ std::vector<ShapePoint> simplifyClosed(
     return result;
 }
 
-bool hasOnlyStraightEdges() {
-    auto const& vertices =
-        g_shapePolygon.vertices;
+ShapePoint midpoint(
+    ShapePoint const& a,
+    ShapePoint const& b
+) {
+    return {
+        (a.x + b.x) * 0.5,
+        (a.y + b.y) * 0.5
+    };
+}
 
-    auto const& controls =
-        g_shapePolygon.edgeControls;
+ShapePoint quadraticBezier(
+    ShapePoint const& start,
+    ShapePoint const& control,
+    ShapePoint const& end,
+    double t
+) {
+    double inverse = 1.0 - t;
+
+    double a = inverse * inverse;
+    double b = 2.0 * inverse * t;
+    double c = t * t;
+
+    return {
+        a * start.x + b * control.x + c * end.x,
+        a * start.y + b * control.y + c * end.y
+    };
+}
+
+bool hasOnlyStraightEdges(
+    ShapePolygon const& polygon
+) {
+    auto const& vertices = polygon.vertices;
+    auto const& controls = polygon.edgeControls;
 
     if (
-        !g_shapePolygon.closed ||
+        !polygon.closed ||
         vertices.size() < 3 ||
         controls.size() < vertices.size()
     ) {
         return false;
     }
 
-    for (
-        std::size_t i = 0;
-        i < vertices.size();
-        ++i
-    ) {
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
         auto const& a = vertices[i];
-
-        auto const& b =
-            vertices[(i + 1) % vertices.size()];
-
+        auto const& b = vertices[(i + 1) % vertices.size()];
         auto const& control = controls[i];
 
-        ShapePoint expected{
-            (a.x + b.x) * 0.5,
-            (a.y + b.y) * 0.5
-        };
+        ShapePoint expected = midpoint(a, b);
 
         if (
-            distanceSquared(
-                control,
-                expected
-            ) >
+            distanceSquared(control, expected) >
             MIDPOINT_EPSILON * MIDPOINT_EPSILON
         ) {
             return false;
@@ -301,15 +271,18 @@ bool hasOnlyStraightEdges() {
     return true;
 }
 
-std::vector<ShapePoint> buildOptimizedOutline() {
-    // У Fill Tool управляющие точки находятся
-    // посередине сторон. Значит, это прямой контур,
-    // и 12 промежуточных точек на каждую сторону
-    // совершенно не нужны.
+std::vector<ShapePoint> buildOutlineForPolygon(
+    ShapePolygon const& polygon
+) {
+    if (!polygon.closed || polygon.vertices.size() < 3) {
+        return {};
+    }
 
-    if (hasOnlyStraightEdges()) {
+    // Прямые Fill-контуры не нуждаются в промежуточных
+    // точках кривой. Сразу упрощаем их вершины.
+    if (hasOnlyStraightEdges(polygon)) {
         auto simplified = simplifyClosed(
-            g_shapePolygon.vertices,
+            polygon.vertices,
             SIMPLIFY_TOLERANCE
         );
 
@@ -317,39 +290,141 @@ std::vector<ShapePoint> buildOptimizedOutline() {
             return simplified;
         }
 
-        return g_shapePolygon.vertices;
+        return polygon.vertices;
     }
 
-    // Настоящие кривые оставляем без изменений.
-    return shapeEditorBuildOutline();
+    // Если пользователь изогнул стороны, сохраняем кривую.
+    std::vector<ShapePoint> outline;
+    auto const& vertices = polygon.vertices;
+
+    outline.push_back(vertices.front());
+
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        std::size_t next = (i + 1) % vertices.size();
+
+        auto const& start = vertices[i];
+        auto const& end = vertices[next];
+
+        ShapePoint control = midpoint(start, end);
+
+        if (i < polygon.edgeControls.size()) {
+            control = polygon.edgeControls[i];
+        }
+
+        for (int step = 1; step <= CURVE_SEGMENTS; ++step) {
+            double t =
+                static_cast<double>(step) /
+                static_cast<double>(CURVE_SEGMENTS);
+
+            outline.push_back(
+                quadraticBezier(start, control, end, t)
+            );
+        }
+    }
+
+    return outline;
+}
+
+std::vector<ShapePoint> buildOptimizedCurrentOutline() {
+    ShapePolygon current = g_shapePolygon;
+    return buildOutlineForPolygon(current);
+}
+
+std::vector<ShapeTriangle> triangulatePolygon(
+    ShapePolygon const& polygon
+) {
+    auto outline = buildOutlineForPolygon(polygon);
+
+    if (outline.size() < 3) {
+        return {};
+    }
+
+    return shape_editor::triangulate(
+        std::move(outline)
+    );
 }
 
 } // namespace
 
-bool shapeEditorGenerateTriangles() {
-    if (!g_shapePolygon.closed) {
-        return false;
-    }
 
+bool shapeEditorGenerateTriangles() {
     auto editor = LevelEditorLayer::get();
 
     if (!editor || !editor->m_objectLayer) {
         return false;
     }
 
-    auto outline = buildOptimizedOutline();
+    std::vector<ShapeTriangle> allTriangles;
 
-    if (outline.size() < 3) {
+    auto const& fillDrawings = shapeEditorGetFillDrawings();
+
+    if (!fillDrawings.empty()) {
+        // ====================================================
+        // FILL TOOL: ГЕНЕРИРУЕМ ВСЕ СОХРАНЁННЫЕ ЧЕРТЕЖИ
+        // ====================================================
+
+        std::size_t successfulDrawings = 0;
+
+        for (auto const& drawing : fillDrawings) {
+            if (!drawing.closed || drawing.vertices.size() < 3) {
+                continue;
+            }
+
+            auto triangles = triangulatePolygon(drawing);
+
+            if (triangles.empty()) {
+                log::warn(
+                    "Fill drawing could not be triangulated"
+                );
+                continue;
+            }
+
+            allTriangles.insert(
+                allTriangles.end(),
+                triangles.begin(),
+                triangles.end()
+            );
+
+            successfulDrawings++;
+        }
+
+        if (successfulDrawings == 0) {
+            return false;
+        }
+
+        log::info(
+            "Allium Plus: prepared {} fill drawings and {} triangles",
+            successfulDrawings,
+            allTriangles.size()
+        );
+    }
+    else {
+        // ====================================================
+        // ОБЫЧНЫЙ SHAPE EDITOR / LASSO
+        // ====================================================
+
+        if (!g_shapePolygon.closed) {
+            return false;
+        }
+
+        auto outline = buildOptimizedCurrentOutline();
+
+        if (outline.size() < 3) {
+            return false;
+        }
+
+        allTriangles = shape_editor::triangulate(
+            std::move(outline)
+        );
+    }
+
+    if (allTriangles.empty()) {
         return false;
     }
 
-    auto triangles = shape_editor::triangulate(
-        std::move(outline)
-    );
-
-    if (triangles.empty()) {
-        return false;
-    }
+    // ========================================================
+    // СОЗДАНИЕ ИГРОВЫХ ОБЪЕКТОВ ДЛЯ ВСЕХ ТРЕУГОЛЬНИКОВ
+    // ========================================================
 
     auto objects = cocos2d::CCArray::create();
 
@@ -371,7 +446,7 @@ bool shapeEditorGenerateTriangles() {
         }
     }
 
-    for (auto const& triangle : triangles) {
+    for (auto const& triangle : allTriangles) {
         auto const& p1 = triangle.points[0];
         auto const& p2 = triangle.points[1];
         auto const& p3 = triangle.points[2];
@@ -467,6 +542,10 @@ bool shapeEditorGenerateTriangles() {
         return false;
     }
 
+    // ========================================================
+    // ОБЩЕЕ ВЫДЕЛЕНИЕ И UNDO ДЛЯ ВСЕХ ЧЕРТЕЖЕЙ
+    // ========================================================
+
     if (ui) {
         ui->deselectAll();
         ui->selectObjects(objects, false);
@@ -483,15 +562,17 @@ bool shapeEditorGenerateTriangles() {
         );
     }
 
-    if (!shapeOutlineGenerateConfiguredFromTriangles(triangles)) {
+    // Обводка тоже строится сразу по объединённому набору
+    // треугольников, то есть учитывает все залитые области.
+    if (!shapeOutlineGenerateConfiguredFromTriangles(allTriangles)) {
         log::warn(
-            "Polygon was generated, but its outline could not be created"
+            "Polygons were generated, but their outline could not be created"
         );
     }
 
     log::info(
-        "Allium Plus: generated {} triangles from optimized outline",
-        triangles.size()
+        "Allium Plus: generated {} triangles from all fill drawings",
+        allTriangles.size()
     );
 
     return true;
