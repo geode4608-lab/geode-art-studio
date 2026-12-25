@@ -9,6 +9,7 @@
 #include "../TextStudioPopup.hpp"
 
 #include "../LassoTool.hpp"
+#include "../FillTool.hpp"
 #include "../ShapePresets.hpp"
 
 #include "../tools/LassoToolUI.hpp"
@@ -45,6 +46,9 @@ namespace art_studio_ui {
             }
             else if (std::string(id) == "allium-plus-shape-presets") {
                 shape_presets_ui::setButtonBackground(background);
+            }
+            else if (std::string(id) == "allium-plus-fill-tool") {
+                fill_tool::setButtonBackground(background);
             }
 
             buttons.push_back(button);
@@ -140,6 +144,8 @@ namespace art_studio_ui {
                     clearGlobalBrushPreview();
                     updateBrushButtonVisual();
 
+                    fill_tool::setActive(false);
+
                     shape_presets::setActive(false);
                     shape_presets::cancel();
                 }
@@ -148,6 +154,33 @@ namespace art_studio_ui {
 
                 updateLassoButtonVisual();
                 updatePresetButtonVisual();
+                fill_tool::updateButtonVisual();
+            }
+        );
+
+        // Fill Tool.
+        addButton(
+            "FillTool.png"_spr,
+            "allium-plus-fill-tool",
+            [](CCMenuItemSpriteExtra*) {
+                bool enable = !fill_tool::isActive();
+
+                if (enable) {
+                    // Выключаем инструменты, которые тоже
+                    // перехватывают касания редактора.
+                    g_brushActive = false;
+                    clearGlobalBrushPreview();
+                    updateBrushButtonVisual();
+
+                    lasso_tool::setActive(false);
+                    updateLassoButtonVisual();
+
+                    shape_presets::setActive(false);
+                    shape_presets::cancel();
+                    updatePresetButtonVisual();
+                }
+
+                fill_tool::setActive(enable);
             }
         );
 
