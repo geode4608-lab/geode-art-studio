@@ -1,9 +1,9 @@
+
 #include "TextStudioOutlineAdapter.hpp"
 
 #include "TextStudioShape.hpp"
 #include "ShapeOutlineGenerator.hpp"
 
-#include <algorithm>
 #include <vector>
 
 namespace {
@@ -112,7 +112,7 @@ void textStudioGeneratePreparedOutline() {
         return;
     }
 
-    shapeOutlineGenerateFromContours(
+    shapeOutlineGenerateConfiguredFromContours(
         g_preparedContours
     );
 
