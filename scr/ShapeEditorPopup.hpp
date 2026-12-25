@@ -104,10 +104,7 @@ protected:
         });
 
         addButton("CLEAR", 220.f, 200.f, [this]() {
-            g_shapeEditorActive = false;
-            g_shapeEditorEditing = false;
-
-            shapeEditorReset();
+            shapeEditorClearFillDrawings();
             updateStatus();
         });
 
