@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "../ArtStudioCore.hpp"
@@ -10,7 +9,14 @@ enum class BrushMode {
     CurvePoints = 3
 };
 
+enum class BrushSource {
+    BlockSet = 0,
+    Geometry = 1
+};
+
 extern BrushMode g_brushMode;
+extern BrushSource g_brushSource;
+extern float g_geometryBrushWidth;
 
 struct ArtStudioEditorInputState {
     int brushTouchID = -1;
