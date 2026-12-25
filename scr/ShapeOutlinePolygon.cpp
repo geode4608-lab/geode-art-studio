@@ -15,8 +15,6 @@ namespace {
 constexpr double PI = 3.14159265358979323846;
 constexpr double EPSILON = 0.001;
 constexpr double SQUARE_SIZE = 30.0;
-
-// Единственный используемый объект — декоративный квадрат Allium.
 constexpr int SQUARE_OBJECT_ID = 211;
 
 struct Vec2 {
@@ -28,6 +26,11 @@ struct Segment {
     Vec2 a;
     Vec2 b;
     Vec2 normal;
+};
+
+struct EndpointRef {
+    size_t segment = 0;
+    bool isStart = false;
 };
 
 Vec2 add(Vec2 a, Vec2 b) {
@@ -42,8 +45,16 @@ Vec2 mul(Vec2 a, double value) {
     return {a.x * value, a.y * value};
 }
 
+double dot(Vec2 a, Vec2 b) {
+    return a.x * b.x + a.y * b.y;
+}
+
+double cross(Vec2 a, Vec2 b) {
+    return a.x * b.y - a.y * b.x;
+}
+
 double length(Vec2 v) {
-    return std::sqrt(v.x * v.x + v.y * v.y);
+    return std::sqrt(dot(v, v));
 }
 
 Vec2 normalize(Vec2 v) {
@@ -54,6 +65,29 @@ Vec2 normalize(Vec2 v) {
     }
 
     return mul(v, 1.0 / len);
+}
+
+std::array<long long, 2> pointKey(Vec2 point) {
+    return {
+        static_cast<long long>(std::llround(point.x * 1000.0)),
+        static_cast<long long>(std::llround(point.y * 1000.0))
+    };
+}
+
+std::array<long long, 4> edgeKey(Vec2 a, Vec2 b) {
+    auto first = pointKey(a);
+    auto second = pointKey(b);
+
+    if (second < first) {
+        std::swap(first, second);
+    }
+
+    return {
+        first[0],
+        first[1],
+        second[0],
+        second[1]
+    };
 }
 
 double ringArea(
@@ -108,36 +142,6 @@ bool pointInsideRing(
     return inside;
 }
 
-std::array<long long, 2> pointKey(Vec2 point) {
-    return {
-        static_cast<long long>(
-            std::llround(point.x * 1000.0)
-        ),
-        static_cast<long long>(
-            std::llround(point.y * 1000.0)
-        )
-    };
-}
-
-std::array<long long, 4> edgeKey(
-    Vec2 a,
-    Vec2 b
-) {
-    auto first = pointKey(a);
-    auto second = pointKey(b);
-
-    if (second < first) {
-        std::swap(first, second);
-    }
-
-    return {
-        first[0],
-        first[1],
-        second[0],
-        second[1]
-    };
-}
-
 void addSegment(
     std::vector<Segment>& segments,
     Vec2 a,
@@ -154,11 +158,7 @@ void addSegment(
         return;
     }
 
-    segments.push_back({
-        a,
-        b,
-        normal
-    });
+    segments.push_back({a, b, normal});
 }
 
 Vec2 triangleOutsideNormal(
@@ -177,11 +177,11 @@ Vec2 triangleOutsideNormal(
         return {};
     }
 
-    double cross =
+    double crossValue =
         direction.x * (opposite.y - a.y) -
         direction.y * (opposite.x - a.x);
 
-    if (cross > 0.0) {
+    if (crossValue > 0.0) {
         return {
             direction.y / len,
             -direction.x / len
@@ -194,8 +194,10 @@ Vec2 triangleOutsideNormal(
     };
 }
 
-// Получаем только внешние рёбра триангуляции.
-// Внутренние рёбра не должны становиться частью обводки.
+// ------------------------------------------------------------
+// Извлечение внешних рёбер триангуляции
+// ------------------------------------------------------------
+
 void buildFromTriangles(
     std::vector<ShapeTriangle> const& triangles,
     std::vector<Segment>& segments
@@ -207,10 +209,7 @@ void buildFromTriangles(
         int count = 0;
     };
 
-    std::map<
-        std::array<long long, 4>,
-        EdgeData
-    > edges;
+    std::map<std::array<long long, 4>, EdgeData> edges;
 
     for (auto const& triangle : triangles) {
         for (int i = 0; i < 3; i++) {
@@ -223,18 +222,12 @@ void buildFromTriangles(
             Vec2 vc{c.x, c.y};
 
             auto key = edgeKey(va, vb);
-
             auto found = edges.find(key);
 
             if (found == edges.end()) {
                 edges.emplace(
                     key,
-                    EdgeData{
-                        va,
-                        vb,
-                        vc,
-                        1
-                    }
+                    EdgeData{va, vb, vc, 1}
                 );
             }
             else {
@@ -265,17 +258,15 @@ void buildFromTriangles(
     }
 }
 
-// Обработка контуров, включая отверстия.
-// Используется в том числе Text Studio.
+// ------------------------------------------------------------
+// Извлечение рёбер непосредственно из контуров
+// ------------------------------------------------------------
+
 void buildFromContours(
     std::vector<std::vector<ShapePoint>> const& contours,
     std::vector<Segment>& segments
 ) {
-    for (
-        size_t ringIndex = 0;
-        ringIndex < contours.size();
-        ringIndex++
-    ) {
+    for (size_t ringIndex = 0; ringIndex < contours.size(); ringIndex++) {
         auto const& ring = contours[ringIndex];
 
         if (ring.size() < 3) {
@@ -290,31 +281,21 @@ void buildFromContours(
 
         int depth = 0;
 
-        for (
-            size_t other = 0;
-            other < contours.size();
-            other++
-        ) {
+        for (size_t other = 0; other < contours.size(); other++) {
             if (other == ringIndex) {
                 continue;
             }
 
             if (
-                std::abs(ringArea(contours[other])) >
-                    std::abs(area) &&
-                pointInsideRing(
-                    ring.front(),
-                    contours[other]
-                )
+                std::abs(ringArea(contours[other])) > std::abs(area) &&
+                pointInsideRing(ring.front(), contours[other])
             ) {
                 depth++;
             }
         }
 
         bool isHole = (depth % 2) != 0;
-
-        double orientation =
-            area > 0.0 ? 1.0 : -1.0;
+        double orientation = area > 0.0 ? 1.0 : -1.0;
 
         if (isHole) {
             orientation *= -1.0;
@@ -349,6 +330,302 @@ void buildFromContours(
     }
 }
 
+// ------------------------------------------------------------
+// Объединение соседних коллинеарных отрезков
+// ------------------------------------------------------------
+
+size_t findRoot(
+    std::vector<size_t>& parent,
+    size_t index
+) {
+    if (parent[index] != index) {
+        parent[index] = findRoot(parent, parent[index]);
+    }
+
+    return parent[index];
+}
+
+void unite(
+    std::vector<size_t>& parent,
+    size_t a,
+    size_t b
+) {
+    a = findRoot(parent, a);
+    b = findRoot(parent, b);
+
+    if (a != b) {
+        parent[b] = a;
+    }
+}
+
+std::vector<Segment> mergeCollinearSegments(
+    std::vector<Segment> const& input
+) {
+    if (input.size() < 2) {
+        return input;
+    }
+
+    std::vector<size_t> parent(input.size());
+
+    for (size_t i = 0; i < parent.size(); i++) {
+        parent[i] = i;
+    }
+
+    std::map<
+        std::array<long long, 2>,
+        std::vector<size_t>
+    > endpointMap;
+
+    for (size_t i = 0; i < input.size(); i++) {
+        endpointMap[pointKey(input[i].a)].push_back(i);
+        endpointMap[pointKey(input[i].b)].push_back(i);
+    }
+
+    for (auto const& entry : endpointMap) {
+        auto const& connected = entry.second;
+
+        if (connected.size() < 2) {
+            continue;
+        }
+
+        for (size_t i = 0; i < connected.size(); i++) {
+            for (size_t j = i + 1; j < connected.size(); j++) {
+                size_t first = connected[i];
+                size_t second = connected[j];
+
+                Vec2 dirA = normalize(
+                    sub(input[first].b, input[first].a)
+                );
+
+                Vec2 dirB = normalize(
+                    sub(input[second].b, input[second].a)
+                );
+
+                // Разрешаем только один и тот же прямой участок.
+                if (std::abs(cross(dirA, dirB)) > 0.00001) {
+                    continue;
+                }
+
+                if (dot(input[first].normal, input[second].normal) < 0.95) {
+                    continue;
+                }
+
+                unite(parent, first, second);
+            }
+        }
+    }
+
+    std::map<size_t, std::vector<size_t>> groups;
+
+    for (size_t i = 0; i < input.size(); i++) {
+        groups[findRoot(parent, i)].push_back(i);
+    }
+
+    std::vector<Segment> result;
+    result.reserve(groups.size());
+
+    for (auto const& entry : groups) {
+        auto const& indices = entry.second;
+
+        if (indices.size() == 1) {
+            result.push_back(input[indices.front()]);
+            continue;
+        }
+
+        auto const& first = input[indices.front()];
+
+        Vec2 axis = normalize(
+            sub(first.b, first.a)
+        );
+
+        Vec2 origin = first.a;
+
+        double minProjection = 0.0;
+        double maxProjection = 0.0;
+
+        Vec2 normalSum{};
+
+        for (size_t index : indices) {
+            auto const& segment = input[index];
+
+            double projectionA = dot(
+                sub(segment.a, origin),
+                axis
+            );
+
+            double projectionB = dot(
+                sub(segment.b, origin),
+                axis
+            );
+
+            minProjection = std::min(
+                minProjection,
+                std::min(projectionA, projectionB)
+            );
+
+            maxProjection = std::max(
+                maxProjection,
+                std::max(projectionA, projectionB)
+            );
+
+            normalSum = add(
+                normalSum,
+                segment.normal
+            );
+        }
+
+        Vec2 mergedNormal = normalize(normalSum);
+
+        if (length(mergedNormal) < EPSILON) {
+            mergedNormal = first.normal;
+        }
+
+        Vec2 a = add(
+            origin,
+            mul(axis, minProjection)
+        );
+
+        Vec2 b = add(
+            origin,
+            mul(axis, maxProjection)
+        );
+
+        addSegment(
+            result,
+            a,
+            b,
+            mergedNormal
+        );
+    }
+
+    return result;
+}
+
+// ------------------------------------------------------------
+// Расчёт пересечения смещённых линий в углах
+// ------------------------------------------------------------
+
+bool lineIntersection(
+    Vec2 p,
+    Vec2 directionA,
+    Vec2 q,
+    Vec2 directionB,
+    Vec2& result
+) {
+    double denominator = cross(directionA, directionB);
+
+    if (std::abs(denominator) < 0.00001) {
+        return false;
+    }
+
+    double t = cross(
+        sub(q, p),
+        directionB
+    ) / denominator;
+
+    result = add(
+        p,
+        mul(directionA, t)
+    );
+
+    return true;
+}
+
+Vec2 calculateJoinPoint(
+    size_t segmentIndex,
+    bool isStart,
+    double sideDistance,
+    std::vector<Segment> const& segments,
+    std::map<
+        std::array<long long, 2>,
+        std::vector<EndpointRef>
+    > const& adjacency
+) {
+    auto const& current = segments[segmentIndex];
+
+    Vec2 vertex = isStart ? current.a : current.b;
+
+    Vec2 currentDirection = normalize(
+        sub(current.b, current.a)
+    );
+
+    Vec2 fallback = add(
+        vertex,
+        mul(current.normal, sideDistance)
+    );
+
+    auto found = adjacency.find(pointKey(vertex));
+
+    if (found == adjacency.end()) {
+        return fallback;
+    }
+
+    double bestCross = 0.0;
+    Vec2 bestPoint = fallback;
+    bool foundIntersection = false;
+
+    for (auto const& ref : found->second) {
+        if (ref.segment == segmentIndex) {
+            continue;
+        }
+
+        auto const& other = segments[ref.segment];
+
+        Vec2 otherDirection = normalize(
+            sub(other.b, other.a)
+        );
+
+        double angle = std::abs(
+            cross(currentDirection, otherDirection)
+        );
+
+        if (angle < 0.00001 || angle <= bestCross) {
+            continue;
+        }
+
+        Vec2 lineA = add(
+            vertex,
+            mul(current.normal, sideDistance)
+        );
+
+        Vec2 lineB = add(
+            vertex,
+            mul(other.normal, sideDistance)
+        );
+
+        Vec2 intersection;
+
+        if (!lineIntersection(
+            lineA,
+            currentDirection,
+            lineB,
+            otherDirection,
+            intersection
+        )) {
+            continue;
+        }
+
+        double maxMiter = std::max(
+            20.0,
+            (std::abs(sideDistance) + 1.0) * 10.0
+        );
+
+        if (length(sub(intersection, vertex)) > maxMiter) {
+            continue;
+        }
+
+        bestCross = angle;
+        bestPoint = intersection;
+        foundIntersection = true;
+    }
+
+    return foundIntersection ? bestPoint : fallback;
+}
+
+// ------------------------------------------------------------
+// Создание одного растянутого декоративного квадрата
+// ------------------------------------------------------------
+
 double positiveDegrees(double radians) {
     double degrees = radians * 180.0 / PI;
 
@@ -361,8 +638,6 @@ double positiveDegrees(double radians) {
     return degrees;
 }
 
-// Один растянутый декоративный квадрат Allium.
-// Никаких кругов или дополнительных объектов.
 GameObject* createAlliumSquare(
     LevelEditorLayer* editor,
     Vec2 p1,
@@ -387,18 +662,12 @@ GameObject* createAlliumSquare(
     double iLength = length(i);
     double jLength = length(j);
 
-    if (
-        iLength < 0.001 ||
-        jLength < 0.001
-    ) {
+    if (iLength < 0.001 || jLength < 0.001) {
         return nullptr;
     }
 
-    double rotationY =
-        -std::atan2(i.y, i.x);
-
-    double rotationX =
-        PI * 0.5 - std::atan2(j.y, j.x);
+    double rotationY = -std::atan2(i.y, i.x);
+    double rotationX = PI * 0.5 - std::atan2(j.y, j.x);
 
     cocos2d::CCPoint position(
         static_cast<float>((p2.x + p4.x) * 0.5),
@@ -416,15 +685,11 @@ GameObject* createAlliumSquare(
     }
 
     object->setRotationX(
-        static_cast<float>(
-            positiveDegrees(rotationX)
-        )
+        static_cast<float>(positiveDegrees(rotationX))
     );
 
     object->setRotationY(
-        static_cast<float>(
-            positiveDegrees(rotationY)
-        )
+        static_cast<float>(positiveDegrees(rotationY))
     );
 
     object->updateCustomScaleX(
@@ -435,7 +700,6 @@ GameObject* createAlliumSquare(
         static_cast<float>(jLength)
     );
 
-    // Белый цвет, как у стандартной кисти Allium.
     if (object->m_baseColor) {
         object->m_baseColor->m_colorID = 0;
         object->m_updateParents = true;
@@ -455,8 +719,12 @@ GameObject* createAlliumSquare(
     return object;
 }
 
+// ------------------------------------------------------------
+// Генерация геометрической обводки
+// ------------------------------------------------------------
+
 bool generateGeometry(
-    std::vector<Segment> const& segments
+    std::vector<Segment> const& sourceSegments
 ) {
     auto editor = LevelEditorLayer::get();
     auto ui = EditorUI::get();
@@ -465,8 +733,15 @@ bool generateGeometry(
         !editor ||
         !editor->m_objectLayer ||
         !ui ||
-        segments.empty()
+        sourceSegments.empty()
     ) {
+        return false;
+    }
+
+    // Убираем искусственное дробление прямых рёбер.
+    auto segments = mergeCollinearSegments(sourceSegments);
+
+    if (segments.empty()) {
         return false;
     }
 
@@ -476,7 +751,6 @@ bool generateGeometry(
         return false;
     }
 
-    // SIZE задаёт ширину полосы.
     double width = std::max(
         1.0,
         static_cast<double>(
@@ -487,39 +761,58 @@ bool generateGeometry(
     double halfWidth = width * 0.5;
     double offset = g_shapeOutlineSettings.offset;
 
-    for (auto const& segment : segments) {
-        Vec2 direction = normalize(
-            sub(segment.b, segment.a)
+    // Запоминаем соседние рёбра каждой вершины.
+    std::map<
+        std::array<long long, 2>,
+        std::vector<EndpointRef>
+    > adjacency;
+
+    for (size_t i = 0; i < segments.size(); i++) {
+        adjacency[pointKey(segments[i].a)].push_back({
+            i,
+            true
+        });
+
+        adjacency[pointKey(segments[i].b)].push_back({
+            i,
+            false
+        });
+    }
+
+    // На каждое объединённое прямое ребро создаётся
+    // ровно один растянутый декоративный квадрат.
+    for (size_t i = 0; i < segments.size(); i++) {
+        auto const& segment = segments[i];
+
+        Vec2 startPositive = calculateJoinPoint(
+            i,
+            true,
+            offset + halfWidth,
+            segments,
+            adjacency
         );
 
-        Vec2 shift = mul(
-            segment.normal,
-            offset
+        Vec2 endPositive = calculateJoinPoint(
+            i,
+            false,
+            offset + halfWidth,
+            segments,
+            adjacency
         );
 
-        Vec2 a = add(segment.a, shift);
-        Vec2 b = add(segment.b, shift);
-
-        // Перекрываем соседние сегменты квадратами.
-        // Это заменяет круглые соединения.
-        Vec2 extension = mul(
-            direction,
-            halfWidth
-        );
-
-        a = sub(a, extension);
-        b = add(b, extension);
-
-        Vec2 side = mul(
-            segment.normal,
-            halfWidth
+        Vec2 startNegative = calculateJoinPoint(
+            i,
+            true,
+            offset - halfWidth,
+            segments,
+            adjacency
         );
 
         createAlliumSquare(
             editor,
-            add(a, side),
-            add(b, side),
-            sub(a, side),
+            startPositive,
+            endPositive,
+            startNegative,
             objects
         );
     }
@@ -543,8 +836,9 @@ bool generateGeometry(
     }
 
     log::info(
-        "Polygon Outline: generated {} square objects",
-        objects->count()
+        "Polygon Outline: generated {} square objects from {} source segments",
+        objects->count(),
+        sourceSegments.size()
     );
 
     return true;
@@ -578,6 +872,10 @@ bool generateFromContours(
 
 } // namespace
 
+// ------------------------------------------------------------
+// Настройки режима
+// ------------------------------------------------------------
+
 void loadShapeOutlineMode() {
     g_shapeOutlineSettings.polygonMode =
         Mod::get()->getSavedValue<bool>(
@@ -593,6 +891,10 @@ void saveShapeOutlineMode() {
     );
 }
 
+// ------------------------------------------------------------
+// Публичные функции генерации
+// ------------------------------------------------------------
+
 bool shapeOutlineGenerateConfiguredFromTriangles(
     std::vector<ShapeTriangle> const& triangles
 ) {
@@ -603,14 +905,10 @@ bool shapeOutlineGenerateConfiguredFromTriangles(
     }
 
     if (!g_shapeOutlineSettings.polygonMode) {
-        return shapeOutlineGenerateFromTriangles(
-            triangles
-        );
+        return shapeOutlineGenerateFromTriangles(triangles);
     }
 
-    return generateFromTriangles(
-        triangles
-    );
+    return generateFromTriangles(triangles);
 }
 
 bool shapeOutlineGenerateConfiguredFromContours(
@@ -623,14 +921,10 @@ bool shapeOutlineGenerateConfiguredFromContours(
     }
 
     if (!g_shapeOutlineSettings.polygonMode) {
-        return shapeOutlineGenerateFromContours(
-            contours
-        );
+        return shapeOutlineGenerateFromContours(contours);
     }
 
-    return generateFromContours(
-        contours
-    );
+    return generateFromContours(contours);
 }
 
 bool shapeOutlineGenerateConfiguredFromPolygon(
