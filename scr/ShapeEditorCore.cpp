@@ -27,6 +27,15 @@ namespace {
     constexpr double EDIT_RADIUS = 20.0;
     constexpr int CURVE_SEGMENTS = 12;
 
+    std::vector<ShapePolygon> s_fillDrawings;
+    std::size_t s_activeFillDrawing = std::numeric_limits<std::size_t>::max();
+
+    void syncActiveFillDrawing() {
+        if (s_activeFillDrawing < s_fillDrawings.size()) {
+            s_fillDrawings[s_activeFillDrawing] = g_shapePolygon;
+        }
+    }
+
     struct SegmentSplit {
         double t = 0.0;
     };
@@ -498,12 +507,65 @@ std::vector<ShapePoint> shapeEditorBuildOutline() {
 // SHAPE OPERATIONS
 // ============================================================
 
+void shapeEditorAddFillDrawing(std::vector<ShapePoint> const& polygon) {
+    if (polygon.size() < 3) return;
+
+    // Сохраняем изменения предыдущего активного чертежа перед переключением.
+    syncActiveFillDrawing();
+
+    ShapePolygon drawing;
+    drawing.vertices = polygon;
+    drawing.closed = true;
+    drawing.edgeControls.reserve(polygon.size());
+
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        auto const& a = polygon[i];
+        auto const& b = polygon[(i + 1) % polygon.size()];
+        drawing.edgeControls.push_back(midpoint(a, b));
+    }
+
+    s_fillDrawings.push_back(std::move(drawing));
+    s_activeFillDrawing = s_fillDrawings.size() - 1;
+    g_shapePolygon = s_fillDrawings[s_activeFillDrawing];
+
+    g_shapeEditorActive = false;
+    g_shapeEditorEditing = true;
+    g_shapeEditSelectionType = 0;
+    g_shapeEditSelectionIndex = 0;
+    updateShapeEditorPreview();
+}
+
+std::vector<ShapePolygon> const& shapeEditorGetFillDrawings() {
+    return s_fillDrawings;
+}
+
+std::size_t shapeEditorGetActiveFillDrawingIndex() {
+    return s_activeFillDrawing;
+}
+
+void shapeEditorClearFillDrawings() {
+    s_fillDrawings.clear();
+    s_activeFillDrawing = std::numeric_limits<std::size_t>::max();
+    g_shapePolygon = {};
+    g_shapeEditorActive = false;
+    g_shapeEditorEditing = false;
+    g_shapeEditSelectionType = 0;
+    g_shapeEditSelectionIndex = 0;
+    updateShapeEditorPreview();
+}
+
 void shapeEditorReset() {
+    // Reset вызывают также Lasso и обычный Shape Editor.
+    // Сначала сохраняем Fill-чертёж, но не удаляем его из коллекции.
+    syncActiveFillDrawing();
+    s_activeFillDrawing = std::numeric_limits<std::size_t>::max();
+
     g_shapePolygon.vertices.clear();
     g_shapePolygon.edgeControls.clear();
     g_shapePolygon.closed = false;
     g_shapeEditorEditing = false;
     g_shapeEditSelectionType = 0;
+    g_shapeEditSelectionIndex = 0;
     updateShapeEditorPreview();
 }
 
@@ -522,6 +584,7 @@ void shapeEditorUndo() {
     if (!g_shapePolygon.edgeControls.empty()) {
         g_shapePolygon.edgeControls.pop_back();
     }
+    syncActiveFillDrawing();
     updateShapeEditorPreview();
 }
 
@@ -563,6 +626,7 @@ bool shapeEditorFinish() {
     g_shapeEditorActive = false;
     g_shapeEditorEditing = true;
     g_shapeEditSelectionType = 0;
+    syncActiveFillDrawing();
     updateShapeEditorPreview();
     return true;
 }
@@ -572,11 +636,64 @@ bool shapeEditorFinish() {
 // ============================================================
 
 bool shapeEditorBeginEdit(ShapePoint point) {
-    if (!g_shapeEditorEditing || !g_shapePolygon.closed) return false;
+    if (!g_shapeEditorEditing && s_fillDrawings.empty()) return false;
 
+    // Ищем ближайший handle сразу во всех Fill-чертежах.
+    // Благодаря этому можно выбирать не только последний созданный контур.
     double bestDistance = EDIT_RADIUS * EDIT_RADIUS;
     int bestType = 0;
     std::size_t bestIndex = 0;
+    std::size_t bestDrawing = std::numeric_limits<std::size_t>::max();
+
+    for (std::size_t drawingIndex = 0; drawingIndex < s_fillDrawings.size(); ++drawingIndex) {
+        auto const& drawing = s_fillDrawings[drawingIndex];
+        if (!drawing.closed) continue;
+
+        for (std::size_t i = 0; i < drawing.vertices.size(); ++i) {
+            double distance = shape_editor::distanceSquared(point, drawing.vertices[i]);
+            if (distance <= bestDistance) {
+                bestDistance = distance;
+                bestType = 1;
+                bestIndex = i;
+                bestDrawing = drawingIndex;
+            }
+        }
+
+        for (std::size_t i = 0; i < drawing.edgeControls.size(); ++i) {
+            double distance = shape_editor::distanceSquared(point, drawing.edgeControls[i]);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestType = 2;
+                bestIndex = i;
+                bestDrawing = drawingIndex;
+            }
+        }
+    }
+
+    if (bestType != 0 && bestDrawing < s_fillDrawings.size()) {
+        syncActiveFillDrawing();
+        s_activeFillDrawing = bestDrawing;
+        g_shapePolygon = s_fillDrawings[bestDrawing];
+        g_shapeEditorEditing = true;
+        g_shapeEditSelectionType = bestType;
+        g_shapeEditSelectionIndex = bestIndex;
+        updateShapeEditorPreview();
+        return true;
+    }
+
+    // Если активен обычный Lasso/Shape Editor-контур, сохраняем старое поведение.
+    if (!g_shapeEditorEditing) return false;
+
+    if (s_activeFillDrawing != std::numeric_limits<std::size_t>::max()) {
+        syncActiveFillDrawing();
+        s_activeFillDrawing = std::numeric_limits<std::size_t>::max();
+    }
+
+    if (!g_shapePolygon.closed) return false;
+
+    bestDistance = EDIT_RADIUS * EDIT_RADIUS;
+    bestType = 0;
+    bestIndex = 0;
 
     for (std::size_t i = 0; i < g_shapePolygon.vertices.size(); ++i) {
         double distance = shape_editor::distanceSquared(point, g_shapePolygon.vertices[i]);
@@ -617,9 +734,11 @@ void shapeEditorMoveEdit(ShapePoint point) {
         return;
     }
 
+    syncActiveFillDrawing();
     updateShapeEditorPreview();
 }
 
 void shapeEditorEndEdit() {
+    syncActiveFillDrawing();
     g_shapeEditSelectionType = 0;
 }
