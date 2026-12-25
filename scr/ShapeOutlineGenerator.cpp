@@ -1,5 +1,4 @@
 #include "ShapeOutlineGenerator.hpp"
-
 #include "ArtStudioCore.hpp"
 
 #include <algorithm>
@@ -36,6 +35,8 @@ struct Placement {
 struct EdgeInfo {
     ShapePoint a;
     ShapePoint b;
+    double normalX = 0.0;
+    double normalY = 0.0;
     int count = 0;
 };
 
@@ -78,13 +79,34 @@ std::array<long long, 4> makeEdgeKey(
 void addTriangleEdge(
     std::map<std::array<long long, 4>, EdgeInfo>& edges,
     ShapePoint const& a,
-    ShapePoint const& b
+    ShapePoint const& b,
+    ShapePoint const& opposite
 ) {
     double dx = b.x - a.x;
     double dy = b.y - a.y;
 
-    if (dx * dx + dy * dy < 0.0001) {
+    double length = std::sqrt(dx * dx + dy * dy);
+
+    if (length < 0.001) {
         return;
+    }
+
+    double cross =
+        dx * (opposite.y - a.y) -
+        dy * (opposite.x - a.x);
+
+    // Определяем внешнюю нормаль по положению
+    // третьей точки треугольника.
+    double nx;
+    double ny;
+
+    if (cross > 0.0) {
+        nx = dy / length;
+        ny = -dx / length;
+    }
+    else {
+        nx = -dy / length;
+        ny = dx / length;
     }
 
     auto key = makeEdgeKey(a, b);
@@ -95,6 +117,8 @@ void addTriangleEdge(
         edges[key] = EdgeInfo{
             a,
             b,
+            nx,
+            ny,
             1
         };
     }
@@ -109,22 +133,149 @@ std::vector<EdgeInfo> getBoundaryEdges(
     std::map<std::array<long long, 4>, EdgeInfo> edges;
 
     for (auto const& triangle : triangles) {
-        auto const& p1 = triangle.points[0];
-        auto const& p2 = triangle.points[1];
-        auto const& p3 = triangle.points[2];
+        auto const& a = triangle.points[0];
+        auto const& b = triangle.points[1];
+        auto const& c = triangle.points[2];
 
-        addTriangleEdge(edges, p1, p2);
-        addTriangleEdge(edges, p2, p3);
-        addTriangleEdge(edges, p3, p1);
+        addTriangleEdge(edges, a, b, c);
+        addTriangleEdge(edges, b, c, a);
+        addTriangleEdge(edges, c, a, b);
     }
 
     std::vector<EdgeInfo> result;
 
     for (auto const& entry : edges) {
-        // Внутренние рёбра принадлежат двум треугольникам.
-        // Внешние рёбра встречаются только один раз.
         if (entry.second.count == 1) {
             result.push_back(entry.second);
+        }
+    }
+
+    return result;
+}
+
+double ringArea(
+    std::vector<ShapePoint> const& ring
+) {
+    double area = 0.0;
+
+    for (size_t i = 0; i < ring.size(); i++) {
+        auto const& a = ring[i];
+        auto const& b = ring[(i + 1) % ring.size()];
+
+        area += a.x * b.y - b.x * a.y;
+    }
+
+    return area * 0.5;
+}
+
+bool pointInsideRing(
+    ShapePoint const& point,
+    std::vector<ShapePoint> const& ring
+) {
+    if (ring.size() < 3) {
+        return false;
+    }
+
+    bool inside = false;
+
+    for (
+        size_t i = 0, j = ring.size() - 1;
+        i < ring.size();
+        j = i++
+    ) {
+        auto const& a = ring[i];
+        auto const& b = ring[j];
+
+        bool crosses =
+            ((a.y > point.y) != (b.y > point.y)) &&
+            (
+                point.x <
+                (b.x - a.x) * (point.y - a.y) /
+                ((b.y - a.y) == 0.0 ? 1e-12 : b.y - a.y)
+                + a.x
+            );
+
+        if (crosses) {
+            inside = !inside;
+        }
+    }
+
+    return inside;
+}
+
+std::vector<EdgeInfo> getContourEdges(
+    std::vector<std::vector<ShapePoint>> const& contours
+) {
+    std::vector<EdgeInfo> result;
+
+    for (size_t ringIndex = 0; ringIndex < contours.size(); ringIndex++) {
+        auto const& ring = contours[ringIndex];
+
+        if (ring.size() < 3) {
+            continue;
+        }
+
+        double area = ringArea(ring);
+
+        if (std::abs(area) < 0.001) {
+            continue;
+        }
+
+        // Определяем, является ли контур отверстием.
+        int depth = 0;
+
+        for (size_t other = 0; other < contours.size(); other++) {
+            if (other == ringIndex) {
+                continue;
+            }
+
+            if (
+                std::abs(ringArea(contours[other])) >
+                    std::abs(area) &&
+                pointInsideRing(ring.front(), contours[other])
+            ) {
+                depth++;
+            }
+        }
+
+        bool isHole = (depth % 2) != 0;
+        bool ccw = area > 0.0;
+
+        for (size_t i = 0; i < ring.size(); i++) {
+            auto const& a = ring[i];
+            auto const& b = ring[(i + 1) % ring.size()];
+
+            double dx = b.x - a.x;
+            double dy = b.y - a.y;
+
+            double length = std::sqrt(dx * dx + dy * dy);
+
+            if (length < 0.001) {
+                continue;
+            }
+
+            // Для внешнего контура нормаль направлена наружу.
+            // Для отверстия — внутрь отверстия.
+            double nx = dy / length;
+            double ny = -dx / length;
+
+            if (!ccw) {
+                nx = -nx;
+                ny = -ny;
+            }
+
+            if (isHole) {
+                nx = -nx;
+                ny = -ny;
+            }
+
+            result.push_back({
+                a,
+                b,
+                nx,
+                ny,
+                1
+            });
         }
     }
 
@@ -189,7 +340,6 @@ bool loadStoredSet(
         if (values.size() >= 4) {
             bounds.width = std::max(1.f, values[0]);
             bounds.height = std::max(1.f, values[1]);
-
             bounds.offsetX = values[2];
             bounds.offsetY = values[3];
         }
@@ -386,11 +536,9 @@ std::string buildStamp(
             rotatedY * scale -
             offsetY * scale;
 
-        auto objectPosition = ccp(finalX, finalY);
-
         data += changeObjectValues(
             set.objects[objectIndex],
-            objectPosition,
+            ccp(finalX, finalY),
             placement.angle,
             scale
         );
@@ -403,7 +551,8 @@ std::string buildStamp(
 
 std::vector<Placement> makePlacements(
     std::vector<EdgeInfo> const& edges,
-    float spacing
+    float spacing,
+    float offset
 ) {
     std::vector<Placement> result;
 
@@ -451,6 +600,9 @@ std::vector<Placement> makePlacements(
             double x = edge.a.x + dx * t;
             double y = edge.a.y + dy * t;
 
+            x += edge.normalX * offset;
+            y += edge.normalY * offset;
+
             result.push_back({
                 ccp(
                     static_cast<float>(x),
@@ -464,87 +616,8 @@ std::vector<Placement> makePlacements(
     return result;
 }
 
-} // namespace
-
-void loadShapeOutlineSettings() {
-    g_shapeOutlineSettings.enabled =
-        Mod::get()->getSavedValue<bool>(
-            "shape-outline-enabled",
-            false
-        );
-
-    g_shapeOutlineSettings.brushSet =
-        Mod::get()->getSavedValue<int>(
-            "shape-outline-set",
-            -1
-        );
-
-    g_shapeOutlineSettings.spacing =
-        Mod::get()->getSavedValue<float>(
-            "shape-outline-spacing",
-            24.f
-        );
-
-    g_shapeOutlineSettings.scale =
-        Mod::get()->getSavedValue<float>(
-            "shape-outline-scale",
-            1.f
-        );
-
-    auto names =
-        Mod::get()->getSavedValue<std::vector<std::string>>(
-            "brush-set-names",
-            {}
-        );
-
-    if (names.empty()) {
-        g_shapeOutlineSettings.brushSet = -1;
-    }
-    else if (
-        g_shapeOutlineSettings.brushSet < 0 ||
-        g_shapeOutlineSettings.brushSet >=
-            static_cast<int>(names.size())
-    ) {
-        g_shapeOutlineSettings.brushSet = 0;
-    }
-
-    g_shapeOutlineSettings.spacing = std::clamp(
-        g_shapeOutlineSettings.spacing,
-        4.f,
-        200.f
-    );
-
-    g_shapeOutlineSettings.scale = std::clamp(
-        g_shapeOutlineSettings.scale,
-        0.05f,
-        10.f
-    );
-}
-
-void saveShapeOutlineSettings() {
-    Mod::get()->setSavedValue(
-        "shape-outline-enabled",
-        g_shapeOutlineSettings.enabled
-    );
-
-    Mod::get()->setSavedValue(
-        "shape-outline-set",
-        g_shapeOutlineSettings.brushSet
-    );
-
-    Mod::get()->setSavedValue(
-        "shape-outline-spacing",
-        g_shapeOutlineSettings.spacing
-    );
-
-    Mod::get()->setSavedValue(
-        "shape-outline-scale",
-        g_shapeOutlineSettings.scale
-    );
-}
-
-bool shapeOutlineGenerateFromTriangles(
-    std::vector<ShapeTriangle> const& triangles
+bool generateFromEdges(
+    std::vector<EdgeInfo> const& edges
 ) {
     loadShapeOutlineSettings();
 
@@ -552,7 +625,7 @@ bool shapeOutlineGenerateFromTriangles(
         return true;
     }
 
-    if (triangles.empty()) {
+    if (edges.empty()) {
         return false;
     }
 
@@ -578,15 +651,10 @@ bool shapeOutlineGenerateFromTriangles(
         return false;
     }
 
-    auto edges = getBoundaryEdges(triangles);
-
-    if (edges.empty()) {
-        return false;
-    }
-
     auto placements = makePlacements(
         edges,
-        g_shapeOutlineSettings.spacing
+        g_shapeOutlineSettings.spacing,
+        g_shapeOutlineSettings.offset
     );
 
     if (placements.empty()) {
@@ -623,8 +691,7 @@ bool shapeOutlineGenerateFromTriangles(
 
         Placement finalPlacement = placement;
 
-        // Сохраняем ту же вертикальную поправку,
-        // которая используется в Shape Brush.
+        // Сохраняем существующую поправку Shape Brush.
         finalPlacement.position.y -= gridSize * 3.f;
 
         allObjectData += buildStamp(
@@ -641,8 +708,6 @@ bool shapeOutlineGenerateFromTriangles(
         return false;
     }
 
-    // Перед вставкой снимаем выделение заливки.
-    // Поэтому новая группа будет независимой.
     ui->deselectAll();
 
     ui->pasteObjects(
@@ -651,7 +716,6 @@ bool shapeOutlineGenerateFromTriangles(
         false
     );
 
-    // Объединяем все объекты обводки в одну Link-группу.
     if (
         ui->m_selectedObjects &&
         ui->m_selectedObjects->count() > 1
@@ -662,10 +726,138 @@ bool shapeOutlineGenerateFromTriangles(
     ui->deselectAll();
 
     log::info(
-        "Polygon Outline: generated {} stamps from {} boundary edges",
+        "Polygon Outline: generated {} stamps from {} edges",
         generatedCount,
         edges.size()
     );
 
     return true;
+}
+
+} // namespace
+
+void loadShapeOutlineSettings() {
+    g_shapeOutlineSettings.enabled =
+        Mod::get()->getSavedValue<bool>(
+            "shape-outline-enabled",
+            false
+        );
+
+    g_shapeOutlineSettings.brushSet =
+        Mod::get()->getSavedValue<int>(
+            "shape-outline-set",
+            -1
+        );
+
+    g_shapeOutlineSettings.spacing =
+        Mod::get()->getSavedValue<float>(
+            "shape-outline-spacing",
+            24.f
+        );
+
+    g_shapeOutlineSettings.scale =
+        Mod::get()->getSavedValue<float>(
+            "shape-outline-scale",
+            1.f
+        );
+
+    g_shapeOutlineSettings.offset =
+        Mod::get()->getSavedValue<float>(
+            "shape-outline-offset",
+            0.f
+        );
+
+    auto names =
+        Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            {}
+        );
+
+    if (names.empty()) {
+        g_shapeOutlineSettings.brushSet = -1;
+    }
+    else if (
+        g_shapeOutlineSettings.brushSet < 0 ||
+        g_shapeOutlineSettings.brushSet >=
+            static_cast<int>(names.size())
+    ) {
+        g_shapeOutlineSettings.brushSet = 0;
+    }
+
+    g_shapeOutlineSettings.spacing = std::clamp(
+        g_shapeOutlineSettings.spacing,
+        4.f,
+        200.f
+    );
+
+    g_shapeOutlineSettings.scale = std::clamp(
+        g_shapeOutlineSettings.scale,
+        0.05f,
+        10.f
+    );
+
+    g_shapeOutlineSettings.offset = std::clamp(
+        g_shapeOutlineSettings.offset,
+        -200.f,
+        200.f
+    );
+}
+
+void saveShapeOutlineSettings() {
+    Mod::get()->setSavedValue(
+        "shape-outline-enabled",
+        g_shapeOutlineSettings.enabled
+    );
+
+    Mod::get()->setSavedValue(
+        "shape-outline-set",
+        g_shapeOutlineSettings.brushSet
+    );
+
+    Mod::get()->setSavedValue(
+        "shape-outline-spacing",
+        g_shapeOutlineSettings.spacing
+    );
+
+    Mod::get()->setSavedValue(
+        "shape-outline-scale",
+        g_shapeOutlineSettings.scale
+    );
+
+    Mod::get()->setSavedValue(
+        "shape-outline-offset",
+        g_shapeOutlineSettings.offset
+    );
+}
+
+bool shapeOutlineGenerateFromTriangles(
+    std::vector<ShapeTriangle> const& triangles
+) {
+    return generateFromEdges(
+        getBoundaryEdges(triangles)
+    );
+}
+
+bool shapeOutlineGenerateFromContours(
+    std::vector<std::vector<ShapePoint>> const& contours
+) {
+    return generateFromEdges(
+        getContourEdges(contours)
+    );
+}
+
+bool shapeOutlineGenerateFromPolygon(
+    std::vector<ShapePoint> const& polygon
+) {
+    if (polygon.size() < 3) {
+        return false;
+    }
+
+    auto triangles = shape_editor::triangulate(polygon);
+
+    if (triangles.empty()) {
+        return false;
+    }
+
+    return shapeOutlineGenerateFromTriangles(triangles);
 }
