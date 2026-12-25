@@ -1,10 +1,10 @@
-
 #pragma once
 
 #include "TextStudioCore.hpp"
 #include "TextStudioShape.hpp"
 #include "TextStudioBrushPopup.hpp"
 #include "TextStudioBrushGenerator.hpp"
+#include "TextStudioOutlineAdapter.hpp"
 
 #include <Geode/utils/async.hpp>
 #include <Geode/ui/TextInput.hpp>
@@ -192,8 +192,10 @@ protected:
         saveText();
 
         if (textStudioIsActive()) {
-            // Use Brush Sets only when at least one selected set
-            // actually exists and contains saved objects.
+            // Сохраняем контуры до генерации:
+            // textStudioApply и Brush Generator очищают Text Studio.
+            textStudioPrepareOutline();
+
             if (hasUsableBrushSet()) {
                 if (!textStudioBrushGenerate()) {
                     FLAlertLayer::create(
@@ -206,10 +208,12 @@ protected:
                 }
             }
             else {
-                // No usable Brush Set selected:
-                // preserve the original polygon generation.
                 textStudioApply();
             }
+
+            // Обводка создаётся после заливки и получает
+            // собственную независимую Link-группу.
+            textStudioGeneratePreparedOutline();
 
             this->onClose(nullptr);
             return;
@@ -228,13 +232,9 @@ protected:
         this->onClose(nullptr);
     }
 
-    // Принудительное создание текста из треугольников.
-    // Эта кнопка игнорирует выбранные Brush Sets.
     void onTriangles() {
         saveText();
 
-        // Если предпросмотр ещё не создан,
-        // сначала создаём его.
         if (!textStudioIsActive()) {
             if (!textStudioCreatePreview()) {
                 FLAlertLayer::create(
@@ -247,8 +247,11 @@ protected:
             }
         }
 
-        // Применяем текст именно как треугольники.
+        textStudioPrepareOutline();
+
         textStudioApply();
+
+        textStudioGeneratePreparedOutline();
 
         this->onClose(nullptr);
     }
@@ -295,7 +298,6 @@ protected:
 
         m_textInput->setString(savedText);
 
-        // PREV теперь слева.
         addButton("PREV", 65.f, 75.f, [this]() {
             auto paths = text_studio::getFontPaths();
 
@@ -312,7 +314,6 @@ protected:
             updateFontInfo();
         });
 
-        // IMPORT перемещена на место PREV.
         addButton("IMPORT", 170.f, 75.f, [this]() {
             openFontPicker();
         });
@@ -333,7 +334,6 @@ protected:
             updateFontInfo();
         });
 
-        // Нижний ряд: SETS, TRIANGLES, PREVIEW/APPLY.
         addButton(
             "SETS",
             75.f,
