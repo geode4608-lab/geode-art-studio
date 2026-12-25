@@ -44,16 +44,6 @@ namespace geometry_brush {
             return a.x * b.y - a.y * b.x;
         }
 
-        cocos2d::CCPoint normalOf(
-            cocos2d::CCPoint const& direction,
-            float halfWidth
-        ) {
-            return ccp(
-                -direction.y * halfWidth,
-                direction.x * halfWidth
-            );
-        }
-
         float distanceToSegment(
             cocos2d::CCPoint const& point,
             cocos2d::CCPoint const& start,
@@ -161,32 +151,32 @@ namespace geometry_brush {
             return object;
         }
 
+        // Создаёт прямоугольник строго вдоль направления start -> end.
+        // Угол больше не зависит от боковых сторон или соединений.
         void createRectangle(
             LevelEditorLayer* layer,
             cocos2d::CCPoint const& start,
             cocos2d::CCPoint const& end,
-            cocos2d::CCPoint const& startOffset,
-            cocos2d::CCPoint const& endOffset,
+            float width,
             std::vector<GameObject*>& created
         ) {
-            auto p1 = start + startOffset;
-            auto p2 = start - startOffset;
-            auto p3 = end - endOffset;
-            auto p4 = end + endOffset;
+            auto direction = end - start;
+            float segmentLength = length(direction);
 
-            auto rectangleWidth = length(p2 - p1);
-            auto rectangleHeight = length(p4 - p1);
-
-            if (rectangleWidth < 0.5f || rectangleHeight < 0.5f) {
+            if (segmentLength < 0.5f) {
                 return;
             }
 
-            auto center = (p1 + p3) / 2.f;
-
-            auto angle = std::atan2(
-                p2.y - p1.y,
-                p2.x - p1.x
+            float directionAngle = std::atan2(
+                direction.y,
+                direction.x
             );
+
+            // У объекта 211 длинная ось ориентирована по локальной Y.
+            // Поэтому для горизонтальной линии нужен поворот 90 градусов.
+            float rotation = 90.f - directionAngle * 180.f / PI;
+
+            auto center = (start + end) / 2.f;
 
             auto object = createDecorativeObject(
                 layer,
@@ -196,18 +186,16 @@ namespace geometry_brush {
 
             if (!object) return;
 
-            // Сначала задаём размеры объекта.
+            // X — ширина полосы, Y — длина сегмента.
             object->updateCustomScaleX(
-                rectangleWidth / SQUARE_BASE_SIZE
+                width / SQUARE_BASE_SIZE
             );
 
             object->updateCustomScaleY(
-                rectangleHeight / SQUARE_BASE_SIZE
+                segmentLength / SQUARE_BASE_SIZE
             );
 
-            // Поворот задаём последним, чтобы масштабирование
-            // не могло изменить ориентацию сегмента.
-            object->setRotation(-angle * 180.f / PI);
+            object->setRotation(rotation);
 
             created.push_back(object);
         }
@@ -249,11 +237,10 @@ namespace geometry_brush {
 
         width = std::clamp(width, 3.f, 300.f);
 
-        const float halfWidth = width * 0.5f;
-
         std::vector<cocos2d::CCPoint> points;
         points.reserve(inputPoints.size());
 
+        // Удаляем почти совпадающие точки.
         for (auto const& point : inputPoints) {
             if (
                 points.empty() ||
@@ -265,6 +252,7 @@ namespace geometry_brush {
 
         if (points.empty()) return;
 
+        // Сокращаем количество точек на почти прямых участках.
         const float simplifyTolerance = std::clamp(
             width * 0.10f,
             2.f,
@@ -277,6 +265,7 @@ namespace geometry_brush {
 
         std::vector<GameObject*> created;
 
+        // Одиночное касание.
         if (points.size() == 1) {
             auto object = createDecorativeObject(
                 layer,
@@ -300,84 +289,55 @@ namespace geometry_brush {
             const size_t segmentCount = points.size() - 1;
 
             std::vector<cocos2d::CCPoint> directions(segmentCount);
-            std::vector<cocos2d::CCPoint> normals(segmentCount);
 
+            // Сначала вычисляем направления всех сегментов.
             for (size_t i = 0; i < segmentCount; ++i) {
-                directions[i] = normalize(points[i + 1] - points[i]);
+                directions[i] = normalize(
+                    points[i + 1] - points[i]
+                );
+            }
 
+            // Создаём по одному длинному прямоугольнику на сегмент.
+            for (size_t i = 0; i < segmentCount; ++i) {
                 if (length(directions[i]) <= 0.0001f) {
                     continue;
                 }
-
-                normals[i] = normalOf(
-                    directions[i],
-                    halfWidth
-                );
-            }
-
-            std::vector<cocos2d::CCPoint> startOffsets(segmentCount);
-            std::vector<cocos2d::CCPoint> endOffsets(segmentCount);
-
-            for (size_t i = 0; i < segmentCount; ++i) {
-                startOffsets[i] = normals[i];
-                endOffsets[i] = normals[i];
-            }
-
-            for (size_t i = 1; i + 1 < points.size(); ++i) {
-                auto const& previousDirection = directions[i - 1];
-                auto const& nextDirection = directions[i];
-
-                if (
-                    length(previousDirection) <= 0.0001f ||
-                    length(nextDirection) <= 0.0001f
-                ) {
-                    continue;
-                }
-
-                float turn = std::atan2(
-                    cross(previousDirection, nextDirection),
-                    dot(previousDirection, nextDirection)
-                );
-
-                if (std::abs(turn) <= PI * 0.25f) {
-                    auto miter = normalize(
-                        normals[i - 1] + normals[i]
-                    );
-
-                    float denominator =
-                        dot(miter, normals[i]) / halfWidth;
-
-                    if (std::abs(denominator) > 0.25f) {
-                        auto miterOffset =
-                            miter * (halfWidth / denominator);
-
-                        if (length(miterOffset) <= halfWidth * 4.f) {
-                            endOffsets[i - 1] = miterOffset;
-                            startOffsets[i] = miterOffset;
-                            continue;
-                        }
-                    }
-                }
-
-                createCircle(
-                    layer,
-                    points[i],
-                    halfWidth,
-                    created
-                );
-            }
-
-            for (size_t i = 0; i < segmentCount; ++i) {
-                if (length(directions[i]) <= 0.0001f) continue;
 
                 createRectangle(
                     layer,
                     points[i],
                     points[i + 1],
-                    startOffsets[i],
-                    endOffsets[i],
+                    width,
                     created
                 );
+            }
+
+            // Закрываем стыки кругами только там, где есть поворот.
+            for (size_t i = 1; i + 1 < points.size(); ++i) {
+                auto const& previous = directions[i - 1];
+                auto const& next = directions[i];
+
+                if (
+                    length(previous) <= 0.0001f ||
+                    length(next) <= 0.0001f
+                ) {
+                    continue;
+                }
+
+                float turn = std::atan2(
+                    cross(previous, next),
+                    dot(previous, next)
+                );
+
+                // Незначительные отклонения не требуют отдельного круга.
+                if (std::abs(turn) > PI / 36.f) {
+                    createCircle(
+                        layer,
+                        points[i],
+                        width * 0.5f,
+                        created
+                    );
+                }
             }
         }
 
