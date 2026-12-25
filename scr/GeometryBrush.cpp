@@ -54,7 +54,6 @@ namespace geometry_brush {
             );
         }
 
-        // Расстояние от точки до отрезка.
         float distanceToSegment(
             cocos2d::CCPoint const& point,
             cocos2d::CCPoint const& start,
@@ -77,8 +76,6 @@ namespace geometry_brush {
             return point.getDistance(projection);
         }
 
-        // Упрощение пути алгоритмом Ramer-Douglas-Peucker.
-        // Удаляет лишние точки на прямых и почти прямых участках.
         std::vector<cocos2d::CCPoint> simplifyPath(
             std::vector<cocos2d::CCPoint> const& input,
             float tolerance
@@ -157,7 +154,6 @@ namespace geometry_brush {
 
             if (!object) return nullptr;
 
-            // Все части линии будут одним действием Undo.
             if (layer->m_undoObjects && layer->m_undoObjects->count() > 0) {
                 layer->m_undoObjects->removeLastObject();
             }
@@ -200,8 +196,7 @@ namespace geometry_brush {
 
             if (!object) return;
 
-            object->setRotation(-angle * 180.f / PI);
-
+            // Сначала задаём размеры объекта.
             object->updateCustomScaleX(
                 rectangleWidth / SQUARE_BASE_SIZE
             );
@@ -209,6 +204,10 @@ namespace geometry_brush {
             object->updateCustomScaleY(
                 rectangleHeight / SQUARE_BASE_SIZE
             );
+
+            // Поворот задаём последним, чтобы масштабирование
+            // не могло изменить ориентацию сегмента.
+            object->setRotation(-angle * 180.f / PI);
 
             created.push_back(object);
         }
@@ -255,7 +254,6 @@ namespace geometry_brush {
         std::vector<cocos2d::CCPoint> points;
         points.reserve(inputPoints.size());
 
-        // Убираем повторяющиеся точки.
         for (auto const& point : inputPoints) {
             if (
                 points.empty() ||
@@ -267,8 +265,6 @@ namespace geometry_brush {
 
         if (points.empty()) return;
 
-        // Уменьшаем количество сегментов.
-        // Чем шире кисть, тем сильнее можно упростить путь.
         const float simplifyTolerance = std::clamp(
             width * 0.10f,
             2.f,
@@ -281,7 +277,6 @@ namespace geometry_brush {
 
         std::vector<GameObject*> created;
 
-        // Одиночное касание создаёт декоративный квадрат.
         if (points.size() == 1) {
             auto object = createDecorativeObject(
                 layer,
@@ -328,8 +323,6 @@ namespace geometry_brush {
                 endOffsets[i] = normals[i];
             }
 
-            // Плавные повороты соединяются через miter,
-            // резкие — круглыми декоративными объектами.
             for (size_t i = 1; i + 1 < points.size(); ++i) {
                 auto const& previousDirection = directions[i - 1];
                 auto const& nextDirection = directions[i];
@@ -374,8 +367,6 @@ namespace geometry_brush {
                 );
             }
 
-            // Теперь создаём по одному длинному прямоугольнику
-            // на каждый сохранённый участок пути.
             for (size_t i = 0; i < segmentCount; ++i) {
                 if (length(directions[i]) <= 0.0001f) continue;
 
