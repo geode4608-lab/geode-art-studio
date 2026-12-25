@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "ArtStudioCore.hpp"
@@ -51,7 +50,7 @@ protected:
         std::function<void()> callback
     ) {
         auto menu = CCMenu::create();
-        menu->setPosition({x, 188.f});
+        menu->setPosition({x, 210.f});
 
         auto sprite = ButtonSprite::create(
             text, 90, 0, 0.42f, false,
@@ -373,9 +372,9 @@ protected:
     }
 
 
-    // --------------------------------------------------------
+    // ----------------------------------------------------
     // BRUSH MODE LABEL
-    // --------------------------------------------------------
+    // ----------------------------------------------------
 
     const char* getBrushModeName() {
         switch (g_brushMode) {
@@ -398,19 +397,34 @@ protected:
 
 
     bool init() {
-        if (!Popup::init(340.f, 230.f)) return false;
+        if (!Popup::init(340.f, 250.f)) return false;
 
         setTitle("OBJECT BRUSH");
 
-        // Load saved brush mode.
         int savedMode = Mod::get()->getSavedValue<int>(
             "brush-mode",
             0
         );
 
         savedMode = std::clamp(savedMode, 0, 3);
-
         g_brushMode = static_cast<BrushMode>(savedMode);
+
+        int savedSource = Mod::get()->getSavedValue<int>(
+            "brush-source",
+            0
+        );
+
+        savedSource = std::clamp(savedSource, 0, 1);
+        g_brushSource = static_cast<BrushSource>(savedSource);
+
+        g_geometryBrushWidth = std::clamp(
+            Mod::get()->getSavedValue<float>(
+                "brush-geometry-width",
+                30.f
+            ),
+            3.f,
+            300.f
+        );
 
         addActionButton("SAVE SET", 95.f, [this]() {
             promptSaveSet();
@@ -432,7 +446,6 @@ protected:
         updateSetLabel(m_setLabel);
 
 
-        // Small button helper.
         auto makeSmallButton = [this](
             const char* text,
             float x,
@@ -457,6 +470,51 @@ protected:
             menu->addChild(item);
             m_mainLayer->addChild(menu);
         };
+
+
+        // ----------------------------------------------------
+        // BRUSH SOURCE: BLOCK SET OR GEOMETRY
+        // ----------------------------------------------------
+
+        auto brushSourceLabel = CCLabelBMFont::create(
+            g_brushSource == BrushSource::Geometry
+                ? "GEOMETRY"
+                : "BLOCK SET",
+            "bigFont.fnt"
+        );
+
+        brushSourceLabel->setScale(0.30f);
+        brushSourceLabel->setPosition({170.f, 175.f});
+        m_mainLayer->addChild(brushSourceLabel);
+
+        auto updateBrushSource = [brushSourceLabel]() {
+            brushSourceLabel->setString(
+                g_brushSource == BrushSource::Geometry
+                    ? "GEOMETRY"
+                    : "BLOCK SET"
+            );
+
+            Mod::get()->setSavedValue<int>(
+                "brush-source",
+                static_cast<int>(g_brushSource)
+            );
+        };
+
+        makeSmallButton("PREV", 75.f, 175.f, [updateBrushSource]() {
+            g_brushSource = g_brushSource == BrushSource::BlockSet
+                ? BrushSource::Geometry
+                : BrushSource::BlockSet;
+
+            updateBrushSource();
+        });
+
+        makeSmallButton("NEXT", 265.f, 175.f, [updateBrushSource]() {
+            g_brushSource = g_brushSource == BrushSource::BlockSet
+                ? BrushSource::Geometry
+                : BrushSource::BlockSet;
+
+            updateBrushSource();
+        });
 
 
         // ----------------------------------------------------
@@ -537,7 +595,6 @@ protected:
         brushModeLabel->setPosition({170.f, 55.f});
         m_mainLayer->addChild(brushModeLabel);
 
-        // FIX: захватываем this, чтобы вызвать метод класса.
         auto updateMode = [this, brushModeLabel]() {
             brushModeLabel->setString(
                 getBrushModeName()
@@ -569,6 +626,47 @@ protected:
             g_brushMode = static_cast<BrushMode>(mode);
 
             updateMode();
+        });
+
+
+        // ----------------------------------------------------
+        // GEOMETRY WIDTH
+        // ----------------------------------------------------
+
+        auto geometryWidthLabel = CCLabelBMFont::create(
+            fmt::format("WIDTH: {:.0f}", g_geometryBrushWidth).c_str(),
+            "bigFont.fnt"
+        );
+
+        geometryWidthLabel->setScale(0.25f);
+        geometryWidthLabel->setPosition({170.f, 5.f});
+        m_mainLayer->addChild(geometryWidthLabel);
+
+        auto updateGeometryWidth = [geometryWidthLabel]() {
+            g_geometryBrushWidth = std::clamp(
+                g_geometryBrushWidth,
+                3.f,
+                300.f
+            );
+
+            geometryWidthLabel->setString(
+                fmt::format("WIDTH: {:.0f}", g_geometryBrushWidth).c_str()
+            );
+
+            Mod::get()->setSavedValue<float>(
+                "brush-geometry-width",
+                g_geometryBrushWidth
+            );
+        };
+
+        makeSmallButton("LESS", 75.f, 5.f, [updateGeometryWidth]() {
+            g_geometryBrushWidth -= 5.f;
+            updateGeometryWidth();
+        });
+
+        makeSmallButton("MORE", 265.f, 5.f, [updateGeometryWidth]() {
+            g_geometryBrushWidth += 5.f;
+            updateGeometryWidth();
         });
 
 
