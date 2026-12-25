@@ -1,7 +1,9 @@
+
 #pragma once
 
 #include "ArtStudioCore.hpp"
 #include "BrushSetNamePopup.hpp"
+#include "ui/EditorInput.hpp"
 
 class ObjectBrushPopup : public geode::Popup {
 protected:
@@ -370,10 +372,45 @@ protected:
         label->setString(g_brushSetNames[g_brushSelectedSet].c_str());
     }
 
+
+    // --------------------------------------------------------
+    // BRUSH MODE LABEL
+    // --------------------------------------------------------
+
+    const char* getBrushModeName() {
+        switch (g_brushMode) {
+            case BrushMode::Stamp:
+                return "STAMP";
+
+            case BrushMode::Line:
+                return "LINE";
+
+            case BrushMode::LinearPoints:
+                return "LINEAR POINTS";
+
+            case BrushMode::CurvePoints:
+                return "CURVE POINTS";
+
+            default:
+                return "STAMP";
+        }
+    }
+
+
     bool init() {
         if (!Popup::init(340.f, 230.f)) return false;
 
         setTitle("OBJECT BRUSH");
+
+        // Load saved brush mode.
+        int savedMode = Mod::get()->getSavedValue<int>(
+            "brush-mode",
+            0
+        );
+
+        savedMode = std::clamp(savedMode, 0, 3);
+
+        g_brushMode = static_cast<BrushMode>(savedMode);
 
         addActionButton("SAVE SET", 95.f, [this]() {
             promptSaveSet();
@@ -394,6 +431,8 @@ protected:
         m_mainLayer->addChild(m_setLabel);
         updateSetLabel(m_setLabel);
 
+
+        // Small button helper.
         auto makeSmallButton = [this](
             const char* text,
             float x,
@@ -418,6 +457,11 @@ protected:
             menu->addChild(item);
             m_mainLayer->addChild(menu);
         };
+
+
+        // ----------------------------------------------------
+        // BRUSH SET SELECTION
+        // ----------------------------------------------------
 
         makeSmallButton("PREV", 75.f, 85.f, [this]() {
             m_deleteArmed = false;
@@ -448,23 +492,88 @@ protected:
             updateSetLabel(m_setLabel);
         });
 
-        auto modeLabel = CCLabelBMFont::create(
+
+        // ----------------------------------------------------
+        // RANDOM / SEQUENTIAL
+        // ----------------------------------------------------
+
+        auto distributionLabel = CCLabelBMFont::create(
             g_brushRandomMode ? "RANDOM" : "SEQUENTIAL",
             "bigFont.fnt"
         );
 
-        modeLabel->setScale(0.30f);
-        modeLabel->setPosition({170.f, 85.f});
-        m_mainLayer->addChild(modeLabel);
+        distributionLabel->setScale(0.30f);
+        distributionLabel->setPosition({170.f, 85.f});
+        m_mainLayer->addChild(distributionLabel);
 
-        makeSmallButton("MODE", 170.f, 55.f, [this, modeLabel]() {
-            m_deleteArmed = false;
-            g_brushRandomMode = !g_brushRandomMode;
+        makeSmallButton(
+            "RND/SEQ",
+            170.f,
+            28.f,
+            [this, distributionLabel]() {
+                m_deleteArmed = false;
 
-            modeLabel->setString(
-                g_brushRandomMode ? "RANDOM" : "SEQUENTIAL"
+                g_brushRandomMode = !g_brushRandomMode;
+
+                distributionLabel->setString(
+                    g_brushRandomMode
+                        ? "RANDOM"
+                        : "SEQUENTIAL"
+                );
+            }
+        );
+
+
+        // ----------------------------------------------------
+        // BRUSH MODE SELECTION
+        // ----------------------------------------------------
+
+        auto brushModeLabel = CCLabelBMFont::create(
+            getBrushModeName(),
+            "bigFont.fnt"
+        );
+
+        brushModeLabel->setScale(0.30f);
+        brushModeLabel->setPosition({170.f, 55.f});
+        m_mainLayer->addChild(brushModeLabel);
+
+        auto updateMode = [brushModeLabel]() {
+            brushModeLabel->setString(
+                getBrushModeName()
             );
+
+            Mod::get()->setSavedValue<int>(
+                "brush-mode",
+                static_cast<int>(g_brushMode)
+            );
+        };
+
+        makeSmallButton("PREV", 75.f, 55.f, [this, updateMode]() {
+            m_deleteArmed = false;
+
+            int mode = static_cast<int>(g_brushMode);
+            mode = (mode - 1 + 4) % 4;
+
+            g_brushMode = static_cast<BrushMode>(mode);
+
+            updateMode();
         });
+
+        makeSmallButton("NEXT", 265.f, 55.f, [this, updateMode]() {
+            m_deleteArmed = false;
+
+            int mode = static_cast<int>(g_brushMode);
+            mode = (mode + 1) % 4;
+
+            g_brushMode = static_cast<BrushMode>(mode);
+
+            updateMode();
+        });
+
+
+        // ----------------------------------------------------
+        // DELETE SET
+        // ----------------------------------------------------
 
         makeSmallButton("DELETE", 250.f, 28.f, [this]() {
             if (!m_deleteArmed) {
@@ -477,6 +586,11 @@ protected:
             deleteSelectedSet();
         });
 
+
+        // ----------------------------------------------------
+        // STATUS
+        // ----------------------------------------------------
+
         m_status = CCLabelBMFont::create(
             g_brushActive ? "BRUSH ACTIVE" : "READY",
             "bigFont.fnt"
@@ -487,7 +601,9 @@ protected:
         m_mainLayer->addChild(m_status);
 
         m_status->setString(
-            g_brushActive ? "BRUSH ACTIVE" : "TAP BRUSH BUTTON TO PAINT"
+            g_brushActive
+                ? "BRUSH ACTIVE"
+                : "TAP BRUSH BUTTON TO PAINT"
         );
 
         return true;
