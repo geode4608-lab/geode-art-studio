@@ -1,9 +1,11 @@
+
 #pragma once
 
 #include "ArtStudioCore.hpp"
 #include "ShapeEditorCore.hpp"
 #include "ShapeBrushPopup.hpp"
 #include "ShapeOutlinePopup.hpp"
+#include "ShapeOutlineGenerator.hpp"
 
 class ShapeEditorPopup : public geode::Popup {
 protected:
@@ -68,13 +70,13 @@ protected:
     }
 
     bool init() {
-        if (!Popup::init(300.f, 285.f)) {
+        if (!Popup::init(300.f, 320.f)) {
             return false;
         }
 
         setTitle("SHAPE EDITOR");
 
-        addButton("START", 80.f, 215.f, [this]() {
+        addButton("START", 80.f, 250.f, [this]() {
             if (g_shapePolygon.closed) {
                 shapeEditorReset();
             }
@@ -86,12 +88,12 @@ protected:
             this->onClose(nullptr);
         });
 
-        addButton("UNDO", 220.f, 215.f, [this]() {
+        addButton("UNDO", 220.f, 250.f, [this]() {
             shapeEditorUndo();
             updateStatus();
         });
 
-        addButton("FINISH", 80.f, 165.f, [this]() {
+        addButton("FINISH", 80.f, 200.f, [this]() {
             if (!shapeEditorFinish()) {
                 m_status->setString("INVALID POLYGON");
                 return;
@@ -101,7 +103,7 @@ protected:
             this->onClose(nullptr);
         });
 
-        addButton("CLEAR", 220.f, 165.f, [this]() {
+        addButton("CLEAR", 220.f, 200.f, [this]() {
             g_shapeEditorActive = false;
             g_shapeEditorEditing = false;
 
@@ -109,7 +111,7 @@ protected:
             updateStatus();
         });
 
-        addButton("TRIANGLES", 80.f, 115.f, [this]() {
+        addButton("TRIANGLES", 80.f, 150.f, [this]() {
             if (!shapeEditorGenerateTriangles()) {
                 m_status->setString("GENERATION FAILED");
                 return;
@@ -118,7 +120,7 @@ protected:
             m_status->setString("GENERATED!");
         });
 
-        addButton("SHAPE BRUSH", 220.f, 115.f, [this]() {
+        addButton("SHAPE BRUSH", 220.f, 150.f, [this]() {
             auto popup = ShapeBrushPopup::create();
 
             if (popup) {
@@ -126,12 +128,37 @@ protected:
             }
         });
 
-        addButton("OUTLINE", 150.f, 65.f, [this]() {
+        addButton("OUTLINE SETUP", 80.f, 90.f, [this]() {
             auto popup = ShapeOutlinePopup::create();
 
             if (popup) {
                 popup->show();
             }
+        });
+
+        addButton("MAKE OUTLINE", 220.f, 90.f, [this]() {
+            if (!g_shapePolygon.closed) {
+                m_status->setString("FINISH SHAPE FIRST");
+                return;
+            }
+
+            loadShapeOutlineSettings();
+
+            if (!g_shapeOutlineSettings.enabled) {
+                m_status->setString("ENABLE OUTLINE FIRST");
+                return;
+            }
+
+            if (
+                !shapeOutlineGenerateFromPolygon(
+                    shapeEditorBuildOutline()
+                )
+            ) {
+                m_status->setString("OUTLINE FAILED");
+                return;
+            }
+
+            m_status->setString("OUTLINE GENERATED!");
         });
 
         m_status = CCLabelBMFont::create(
@@ -140,7 +167,7 @@ protected:
         );
 
         m_status->setScale(0.30f);
-        m_status->setPosition({150.f, 25.f});
+        m_status->setPosition({150.f, 35.f});
 
         m_mainLayer->addChild(m_status);
 
