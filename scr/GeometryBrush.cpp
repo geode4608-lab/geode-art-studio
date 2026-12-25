@@ -1,7 +1,9 @@
+
 #include "GeometryBrush.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace geode::prelude;
 
@@ -24,6 +26,7 @@ namespace geometry_brush {
         cocos2d::CCPoint normalize(cocos2d::CCPoint const& p) {
             float len = length(p);
             if (len <= 0.0001f) return ccp(0.f, 0.f);
+
             return ccp(p.x / len, p.y / len);
         }
 
@@ -49,6 +52,94 @@ namespace geometry_brush {
                 -direction.y * halfWidth,
                 direction.x * halfWidth
             );
+        }
+
+        // Расстояние от точки до отрезка.
+        float distanceToSegment(
+            cocos2d::CCPoint const& point,
+            cocos2d::CCPoint const& start,
+            cocos2d::CCPoint const& end
+        ) {
+            auto segment = end - start;
+            float segmentLengthSquared = dot(segment, segment);
+
+            if (segmentLengthSquared <= 0.0001f) {
+                return point.getDistance(start);
+            }
+
+            auto relative = point - start;
+
+            float t = dot(relative, segment) / segmentLengthSquared;
+            t = std::clamp(t, 0.f, 1.f);
+
+            auto projection = start + segment * t;
+
+            return point.getDistance(projection);
+        }
+
+        // Упрощение пути алгоритмом Ramer-Douglas-Peucker.
+        // Удаляет лишние точки на прямых и почти прямых участках.
+        std::vector<cocos2d::CCPoint> simplifyPath(
+            std::vector<cocos2d::CCPoint> const& input,
+            float tolerance
+        ) {
+            if (input.size() <= 2) {
+                return input;
+            }
+
+            std::vector<bool> keep(input.size(), false);
+
+            keep.front() = true;
+            keep.back() = true;
+
+            std::vector<std::pair<size_t, size_t>> stack;
+            stack.emplace_back(0, input.size() - 1);
+
+            while (!stack.empty()) {
+                auto range = stack.back();
+                stack.pop_back();
+
+                size_t first = range.first;
+                size_t last = range.second;
+
+                if (last <= first + 1) {
+                    continue;
+                }
+
+                float maximumDistance = tolerance;
+                size_t farthestIndex = first;
+
+                for (size_t i = first + 1; i < last; ++i) {
+                    float distance = distanceToSegment(
+                        input[i],
+                        input[first],
+                        input[last]
+                    );
+
+                    if (distance > maximumDistance) {
+                        maximumDistance = distance;
+                        farthestIndex = i;
+                    }
+                }
+
+                if (farthestIndex != first) {
+                    keep[farthestIndex] = true;
+
+                    stack.emplace_back(first, farthestIndex);
+                    stack.emplace_back(farthestIndex, last);
+                }
+            }
+
+            std::vector<cocos2d::CCPoint> result;
+            result.reserve(input.size());
+
+            for (size_t i = 0; i < input.size(); ++i) {
+                if (keep[i]) {
+                    result.push_back(input[i]);
+                }
+            }
+
+            return result;
         }
 
         GameObject* createDecorativeObject(
@@ -176,6 +267,18 @@ namespace geometry_brush {
 
         if (points.empty()) return;
 
+        // Уменьшаем количество сегментов.
+        // Чем шире кисть, тем сильнее можно упростить путь.
+        const float simplifyTolerance = std::clamp(
+            width * 0.10f,
+            2.f,
+            6.f
+        );
+
+        points = simplifyPath(points, simplifyTolerance);
+
+        if (points.empty()) return;
+
         std::vector<GameObject*> created;
 
         // Одиночное касание создаёт декоративный квадрат.
@@ -271,6 +374,8 @@ namespace geometry_brush {
                 );
             }
 
+            // Теперь создаём по одному длинному прямоугольнику
+            // на каждый сохранённый участок пути.
             for (size_t i = 0; i < segmentCount; ++i) {
                 if (length(directions[i]) <= 0.0001f) continue;
 
