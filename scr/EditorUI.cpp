@@ -7,6 +7,7 @@
 #include "ShapePresetsPopup.hpp"
 #include "ShapeEditorCore.hpp"
 #include "LassoTool.hpp"
+#include "FillTool.hpp"
 #include "ShapeEditorPopup.hpp"
 #include "TextStudioPopup.hpp"
 
@@ -202,6 +203,10 @@ class $modify(ArtStudioEditorUI, EditorUI) {
 
         updateLassoButtonVisual();
 
+        // Reset Fill Tool.
+        fill_tool::setActive(false);
+        fill_tool::setButtonBackground(nullptr);
+
         // Reset Shape Presets.
         shape_presets::setPreviewNode(nullptr);
         shape_presets::setActive(false);
@@ -390,6 +395,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                     g_shapeEditorEditing = false;
 
                     lasso_tool::setActive(false);
+                    fill_tool::setActive(false);
 
                     shape_presets::setActive(false);
                     shape_presets::cancel();
@@ -403,6 +409,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
                     updateBrushButtonVisual();
                     updateLassoButtonVisual();
                     updatePresetButtonVisual();
+                    fill_tool::updateButtonVisual();
                 }
             }
         );
@@ -415,6 +422,7 @@ class $modify(ArtStudioEditorUI, EditorUI) {
         updateBrushButtonVisual();
         updateLassoButtonVisual();
         updatePresetButtonVisual();
+        fill_tool::updateButtonVisual();
 
         log::info(
             "Allium Plus toolbar initialized!"
