@@ -15,11 +15,9 @@ namespace {
 constexpr double PI = 3.14159265358979323846;
 constexpr double EPSILON = 0.001;
 constexpr double SQUARE_SIZE = 30.0;
-constexpr double CIRCLE_SIZE = 9.0;
 
-// Декоративные объекты, используемые кистью Allium.
+// Единственный используемый объект — декоративный квадрат Allium.
 constexpr int SQUARE_OBJECT_ID = 211;
-constexpr int CIRCLE_OBJECT_ID = 725;
 
 struct Vec2 {
     double x = 0.0;
@@ -30,11 +28,6 @@ struct Segment {
     Vec2 a;
     Vec2 b;
     Vec2 normal;
-};
-
-struct Join {
-    Vec2 point;
-    Vec2 normalSum;
 };
 
 Vec2 add(Vec2 a, Vec2 b) {
@@ -145,32 +138,8 @@ std::array<long long, 4> edgeKey(
     };
 }
 
-void addJoin(
-    std::map<std::array<long long, 2>, Join>& joins,
-    Vec2 point,
-    Vec2 normal
-) {
-    auto key = pointKey(point);
-
-    auto found = joins.find(key);
-
-    if (found == joins.end()) {
-        joins.emplace(
-            key,
-            Join{point, normal}
-        );
-    }
-    else {
-        found->second.normalSum = add(
-            found->second.normalSum,
-            normal
-        );
-    }
-}
-
 void addSegment(
     std::vector<Segment>& segments,
-    std::map<std::array<long long, 2>, Join>& joins,
     Vec2 a,
     Vec2 b,
     Vec2 normal
@@ -190,9 +159,6 @@ void addSegment(
         b,
         normal
     });
-
-    addJoin(joins, a, normal);
-    addJoin(joins, b, normal);
 }
 
 Vec2 triangleOutsideNormal(
@@ -229,11 +195,10 @@ Vec2 triangleOutsideNormal(
 }
 
 // Получаем только внешние рёбра триангуляции.
-// Внутренние рёбра не должны превращаться в обводку.
+// Внутренние рёбра не должны становиться частью обводки.
 void buildFromTriangles(
     std::vector<ShapeTriangle> const& triangles,
-    std::vector<Segment>& segments,
-    std::map<std::array<long long, 2>, Join>& joins
+    std::vector<Segment>& segments
 ) {
     struct EdgeData {
         Vec2 a;
@@ -293,7 +258,6 @@ void buildFromTriangles(
 
         addSegment(
             segments,
-            joins,
             edge.a,
             edge.b,
             normal
@@ -305,8 +269,7 @@ void buildFromTriangles(
 // Используется в том числе Text Studio.
 void buildFromContours(
     std::vector<std::vector<ShapePoint>> const& contours,
-    std::vector<Segment>& segments,
-    std::map<std::array<long long, 2>, Join>& joins
+    std::vector<Segment>& segments
 ) {
     for (
         size_t ringIndex = 0;
@@ -378,7 +341,6 @@ void buildFromContours(
 
             addSegment(
                 segments,
-                joins,
                 va,
                 vb,
                 normal
@@ -399,9 +361,9 @@ double positiveDegrees(double radians) {
     return degrees;
 }
 
-// Преобразование параллелограмма в декоративный
-// квадратный объект по принципу Allium.
-GameObject* createAlliumParallelogram(
+// Один растянутый декоративный квадрат Allium.
+// Никаких кругов или дополнительных объектов.
+GameObject* createAlliumSquare(
     LevelEditorLayer* editor,
     Vec2 p1,
     Vec2 p2,
@@ -493,64 +455,8 @@ GameObject* createAlliumParallelogram(
     return object;
 }
 
-// Круглые соединения между сегментами.
-// Они закрывают углы и не дают появляться щелям.
-GameObject* createAlliumCircle(
-    LevelEditorLayer* editor,
-    Vec2 center,
-    double radius,
-    cocos2d::CCArray* output
-) {
-    if (
-        !editor ||
-        !output ||
-        radius < EPSILON
-    ) {
-        return nullptr;
-    }
-
-    auto object = editor->createObject(
-        CIRCLE_OBJECT_ID,
-        cocos2d::CCPoint(
-            static_cast<float>(center.x),
-            static_cast<float>(center.y)
-        ),
-        false
-    );
-
-    if (!object) {
-        return nullptr;
-    }
-
-    float scale = static_cast<float>(
-        (radius * 2.0) / CIRCLE_SIZE
-    );
-
-    object->updateCustomScaleX(scale);
-    object->updateCustomScaleY(scale);
-
-    if (object->m_baseColor) {
-        object->m_baseColor->m_colorID = 0;
-        object->m_updateParents = true;
-    }
-
-    if (object->m_detailColor) {
-        object->m_detailColor->m_colorID = 0;
-        object->m_updateParents = true;
-    }
-
-    output->addObject(object);
-
-    if (editor->m_undoObjects) {
-        editor->m_undoObjects->removeLastObject();
-    }
-
-    return object;
-}
-
 bool generateGeometry(
-    std::vector<Segment> const& segments,
-    std::map<std::array<long long, 2>, Join> const& joins
+    std::vector<Segment> const& segments
 ) {
     auto editor = LevelEditorLayer::get();
     auto ui = EditorUI::get();
@@ -570,7 +476,7 @@ bool generateGeometry(
         return false;
     }
 
-    // SIZE задаёт реальную ширину полосы.
+    // SIZE задаёт ширину полосы.
     double width = std::max(
         1.0,
         static_cast<double>(
@@ -581,46 +487,39 @@ bool generateGeometry(
     double halfWidth = width * 0.5;
     double offset = g_shapeOutlineSettings.offset;
 
-    // Один непрерывный параллелограмм на каждое ребро.
     for (auto const& segment : segments) {
-        Vec2 shift = mul(segment.normal, offset);
+        Vec2 direction = normalize(
+            sub(segment.b, segment.a)
+        );
+
+        Vec2 shift = mul(
+            segment.normal,
+            offset
+        );
 
         Vec2 a = add(segment.a, shift);
         Vec2 b = add(segment.b, shift);
+
+        // Перекрываем соседние сегменты квадратами.
+        // Это заменяет круглые соединения.
+        Vec2 extension = mul(
+            direction,
+            halfWidth
+        );
+
+        a = sub(a, extension);
+        b = add(b, extension);
 
         Vec2 side = mul(
             segment.normal,
             halfWidth
         );
 
-        createAlliumParallelogram(
+        createAlliumSquare(
             editor,
             add(a, side),
             add(b, side),
             sub(a, side),
-            objects
-        );
-    }
-
-    // Заполняем стыки кругами.
-    for (auto const& entry : joins) {
-        auto const& join = entry.second;
-
-        Vec2 normal = normalize(join.normalSum);
-
-        if (length(normal) < EPSILON) {
-            normal = {0.0, 1.0};
-        }
-
-        Vec2 center = add(
-            join.point,
-            mul(normal, offset)
-        );
-
-        createAlliumCircle(
-            editor,
-            center,
-            halfWidth,
             objects
         );
     }
@@ -644,7 +543,7 @@ bool generateGeometry(
     }
 
     log::info(
-        "Polygon Outline: generated {} Allium geometry objects",
+        "Polygon Outline: generated {} square objects",
         objects->count()
     );
 
@@ -656,21 +555,12 @@ bool generateFromTriangles(
 ) {
     std::vector<Segment> segments;
 
-    std::map<
-        std::array<long long, 2>,
-        Join
-    > joins;
-
     buildFromTriangles(
         triangles,
-        segments,
-        joins
+        segments
     );
 
-    return generateGeometry(
-        segments,
-        joins
-    );
+    return generateGeometry(segments);
 }
 
 bool generateFromContours(
@@ -678,21 +568,12 @@ bool generateFromContours(
 ) {
     std::vector<Segment> segments;
 
-    std::map<
-        std::array<long long, 2>,
-        Join
-    > joins;
-
     buildFromContours(
         contours,
-        segments,
-        joins
+        segments
     );
 
-    return generateGeometry(
-        segments,
-        joins
-    );
+    return generateGeometry(segments);
 }
 
 } // namespace
