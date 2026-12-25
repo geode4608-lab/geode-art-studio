@@ -143,6 +143,7 @@ protected:
             }
 
             loadShapeOutlineSettings();
+            loadShapeOutlineMode();
 
             if (!g_shapeOutlineSettings.enabled) {
                 m_status->setString("ENABLE OUTLINE FIRST");
@@ -150,7 +151,7 @@ protected:
             }
 
             if (
-                !shapeOutlineGenerateFromPolygon(
+                !shapeOutlineGenerateConfiguredFromPolygon(
                     shapeEditorBuildOutline()
                 )
             ) {
