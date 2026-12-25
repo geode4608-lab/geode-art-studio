@@ -33,9 +33,10 @@ namespace {
         int by;
     };
 
-    std::int64_t cellKey(int x, int y) {
+    // Безопасная упаковка координат в ключ.
+    std::uint64_t cellKey(int x, int y) {
         return
-            (static_cast<std::int64_t>(
+            (static_cast<std::uint64_t>(
                 static_cast<std::uint32_t>(x)
             ) << 32) |
             static_cast<std::uint32_t>(y);
@@ -44,7 +45,7 @@ namespace {
     bool isBlocked(
         int x,
         int y,
-        std::unordered_set<std::int64_t> const& blocked
+        std::unordered_set<std::uint64_t> const& blocked
     ) {
         return blocked.find(cellKey(x, y)) != blocked.end();
     }
@@ -60,7 +61,7 @@ namespace {
     void addBlockedRectangle(
         cocos2d::CCRect const& rect,
         double cellSize,
-        std::unordered_set<std::int64_t>& blocked
+        std::unordered_set<std::uint64_t>& blocked
     ) {
         if (rect.size.width <= 0.f || rect.size.height <= 0.f) {
             return;
@@ -89,12 +90,12 @@ namespace {
 
     std::vector<GridCell> floodRegion(
         GridCell start,
-        std::unordered_set<std::int64_t> const& blocked,
+        std::unordered_set<std::uint64_t> const& blocked,
         bool& exceededLimit
     ) {
         std::vector<GridCell> region;
         std::queue<GridCell> pending;
-        std::unordered_set<std::int64_t> visited;
+        std::unordered_set<std::uint64_t> visited;
 
         exceededLimit = false;
 
@@ -123,7 +124,7 @@ namespace {
                 int nextX = current.x + DX[direction];
                 int nextY = current.y + DY[direction];
 
-                std::int64_t key = cellKey(nextX, nextY);
+                std::uint64_t key = cellKey(nextX, nextY);
 
                 if (visited.find(key) != visited.end()) {
                     continue;
@@ -203,7 +204,7 @@ namespace {
 
     std::vector<ShapePoint> traceLargestBoundary(
         std::vector<GridCell> const& region,
-        std::unordered_set<std::int64_t> const& blocked,
+        std::unordered_set<std::uint64_t> const& blocked,
         double cellSize
     ) {
         std::vector<BoundaryEdge> edges;
@@ -237,7 +238,7 @@ namespace {
         if (edges.size() < 4) return {};
 
         std::unordered_map<
-            std::int64_t,
+            std::uint64_t,
             std::vector<std::size_t>
         > outgoing;
 
@@ -309,8 +310,6 @@ namespace {
 
                     double turn = std::atan2(cross, dot);
 
-                    // При неоднозначном угле выбираем наиболее
-                    // правый поворот, сохраняя область слева.
                     if (turn < bestTurn) {
                         bestTurn = turn;
                         nextEdge = candidate;
@@ -342,7 +341,7 @@ namespace {
     bool collectBlockedCells(
         LevelEditorLayer* editor,
         double cellSize,
-        std::unordered_set<std::int64_t>& blocked
+        std::unordered_set<std::uint64_t>& blocked
     ) {
         if (!editor || !editor->m_objectLayer) {
             return false;
@@ -355,15 +354,22 @@ namespace {
         for (int i = 0; i < children->count(); ++i) {
             auto node = children->objectAtIndex(i);
 
-            // В objectLayer также находятся временные CCDrawNode,
-            // поэтому учитываем только настоящие игровые объекты.
+            // Учитываем только настоящие игровые объекты.
             auto object = typeinfo_cast<GameObject*>(node);
 
             if (!object || !object->isVisible()) {
                 continue;
             }
 
-            auto rect = object->getObjectRect();
+            // ВАЖНО:
+            // Используем прямоугольник, рассчитанный самим редактором.
+            // Он находится в координатах objectLayer и учитывает
+            // поворот, размер и смещение объекта.
+            auto rect = editor->getObjectRect(
+                object,
+                false,
+                false
+            );
 
             addBlockedRectangle(
                 rect,
@@ -444,11 +450,12 @@ namespace fill_tool {
             return false;
         }
 
-        // Половина стандартной сетки даёт более точную границу
-        // и позволяет находить области с нестандартными размерами.
-        double cellSize = std::max(4.0, static_cast<double>(gridSize) * 0.5);
+        double cellSize = std::max(
+            4.0,
+            static_cast<double>(gridSize) * 0.5
+        );
 
-        std::unordered_set<std::int64_t> blocked;
+        std::unordered_set<std::uint64_t> blocked;
 
         if (!collectBlockedCells(editor, cellSize, blocked)) {
             showFillError("COULD NOT READ LEVEL OBJECTS.");
