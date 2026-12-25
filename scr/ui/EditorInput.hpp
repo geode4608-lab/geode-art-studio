@@ -7,6 +7,7 @@ struct ArtStudioEditorInputState {
     int brushTouchID = -1;
     int shapeTouchID = -1;
     int lassoTouchID = -1;
+    int fillTouchID = -1;
 
     int brushLastCellX = 0;
     int brushLastCellY = 0;
