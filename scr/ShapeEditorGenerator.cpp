@@ -1,4 +1,5 @@
 #include "ShapeEditorCore.hpp"
+#include "ShapeOutlineGenerator.hpp"
 
 #include <cmath>
 #include <vector>
@@ -11,6 +12,7 @@ bool shapeEditorGenerateTriangles() {
     }
 
     auto editor = LevelEditorLayer::get();
+
     if (!editor || !editor->m_objectLayer) {
         return false;
     }
@@ -24,7 +26,10 @@ bool shapeEditorGenerateTriangles() {
     }
 
     auto objects = cocos2d::CCArray::create();
-    if (!objects) return false;
+
+    if (!objects) {
+        return false;
+    }
 
     constexpr double OBJECT_SCALE = 30.0;
     constexpr double PI = 3.14159265358979323846;
@@ -72,14 +77,20 @@ bool shapeEditorGenerateTriangles() {
             false
         );
 
-        if (!object) continue;
+        if (!object) {
+            continue;
+        }
 
         object->setRotationX(
-            static_cast<float>(rotationX * 180.0 / PI)
+            static_cast<float>(
+                rotationX * 180.0 / PI
+            )
         );
 
         object->setRotationY(
-            static_cast<float>(rotationY * 180.0 / PI)
+            static_cast<float>(
+                rotationY * 180.0 / PI
+            )
         );
 
         object->updateCustomScaleX(
@@ -111,6 +122,7 @@ bool shapeEditorGenerateTriangles() {
         return false;
     }
 
+    // Сначала создаём и связываем заливку.
     if (ui) {
         ui->deselectAll();
         ui->selectObjects(objects, false);
@@ -124,6 +136,14 @@ bool shapeEditorGenerateTriangles() {
                 objects,
                 UndoCommand::Paste
             )
+        );
+    }
+
+    // Затем создаём обводку.
+    // Она получает отдельную Link-группу.
+    if (!shapeOutlineGenerateFromTriangles(triangles)) {
+        log::warn(
+            "Polygon was generated, but its outline could not be created"
         );
     }
 
