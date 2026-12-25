@@ -3,6 +3,15 @@
 
 #include "../ArtStudioCore.hpp"
 
+enum class BrushMode {
+    Stamp = 0,
+    Line = 1,
+    LinearPoints = 2,
+    CurvePoints = 3
+};
+
+extern BrushMode g_brushMode;
+
 struct ArtStudioEditorInputState {
     int brushTouchID = -1;
     int shapeTouchID = -1;
@@ -21,6 +30,8 @@ namespace editor_input {
 
     void reset(ArtStudioEditorInputState& state);
     void cancel(ArtStudioEditorInputState& state);
+
+    void toggleBrushTool(EditorUI* editor);
 
     void setBrushPreviewNode(
         ArtStudioEditorInputState& state,
