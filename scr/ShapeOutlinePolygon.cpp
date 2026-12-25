@@ -14,24 +14,27 @@ namespace {
 
 constexpr double PI = 3.14159265358979323846;
 constexpr double EPSILON = 0.001;
-constexpr double OBJECT_SIZE = 30.0;
+constexpr double SQUARE_SIZE = 30.0;
+constexpr double CIRCLE_SIZE = 9.0;
+
+// Декоративные объекты, используемые кистью Allium.
+constexpr int SQUARE_OBJECT_ID = 211;
+constexpr int CIRCLE_OBJECT_ID = 725;
 
 struct Vec2 {
     double x = 0.0;
     double y = 0.0;
 };
 
-struct BoundaryEdge {
-    ShapePoint a;
-    ShapePoint b;
-    ShapePoint opposite;
-    int count = 0;
-};
-
-struct Stamp {
+struct Segment {
     Vec2 a;
     Vec2 b;
     Vec2 normal;
+};
+
+struct Join {
+    Vec2 point;
+    Vec2 normalSum;
 };
 
 Vec2 add(Vec2 a, Vec2 b) {
@@ -46,36 +49,33 @@ Vec2 mul(Vec2 a, double value) {
     return {a.x * value, a.y * value};
 }
 
-double length(Vec2 value) {
-    return std::sqrt(
-        value.x * value.x +
-        value.y * value.y
-    );
+double length(Vec2 v) {
+    return std::sqrt(v.x * v.x + v.y * v.y);
 }
 
-Vec2 normalize(Vec2 value) {
-    double len = length(value);
+Vec2 normalize(Vec2 v) {
+    double len = length(v);
 
     if (len < EPSILON) {
         return {};
     }
 
-    return mul(value, 1.0 / len);
+    return mul(v, 1.0 / len);
 }
 
 double ringArea(
     std::vector<ShapePoint> const& ring
 ) {
-    double result = 0.0;
+    double area = 0.0;
 
     for (size_t i = 0; i < ring.size(); i++) {
         auto const& a = ring[i];
         auto const& b = ring[(i + 1) % ring.size()];
 
-        result += a.x * b.y - b.x * a.y;
+        area += a.x * b.y - b.x * a.y;
     }
 
-    return result * 0.5;
+    return area * 0.5;
 }
 
 bool pointInsideRing(
@@ -115,25 +115,23 @@ bool pointInsideRing(
     return inside;
 }
 
-std::array<long long, 4> makeEdgeKey(
-    ShapePoint const& a,
-    ShapePoint const& b
+std::array<long long, 2> pointKey(Vec2 point) {
+    return {
+        static_cast<long long>(
+            std::llround(point.x * 1000.0)
+        ),
+        static_cast<long long>(
+            std::llround(point.y * 1000.0)
+        )
+    };
+}
+
+std::array<long long, 4> edgeKey(
+    Vec2 a,
+    Vec2 b
 ) {
-    auto quantize = [](double value) {
-        return static_cast<long long>(
-            std::llround(value * 1000.0)
-        );
-    };
-
-    std::array<long long, 2> first{
-        quantize(a.x),
-        quantize(a.y)
-    };
-
-    std::array<long long, 2> second{
-        quantize(b.x),
-        quantize(b.y)
-    };
+    auto first = pointKey(a);
+    auto second = pointKey(b);
 
     if (second < first) {
         std::swap(first, second);
@@ -147,68 +145,65 @@ std::array<long long, 4> makeEdgeKey(
     };
 }
 
-std::vector<BoundaryEdge> getBoundaryEdges(
-    std::vector<ShapeTriangle> const& triangles
+void addJoin(
+    std::map<std::array<long long, 2>, Join>& joins,
+    Vec2 point,
+    Vec2 normal
 ) {
-    std::map<
-        std::array<long long, 4>,
-        BoundaryEdge
-    > edges;
+    auto key = pointKey(point);
 
-    for (auto const& triangle : triangles) {
-        for (int i = 0; i < 3; i++) {
-            auto const& a = triangle.points[i];
-            auto const& b = triangle.points[(i + 1) % 3];
-            auto const& opposite = triangle.points[(i + 2) % 3];
+    auto found = joins.find(key);
 
-            auto key = makeEdgeKey(a, b);
-
-            auto found = edges.find(key);
-
-            if (found == edges.end()) {
-                edges[key] = BoundaryEdge{
-                    a,
-                    b,
-                    opposite,
-                    1
-                };
-            }
-            else {
-                found->second.count++;
-            }
-        }
+    if (found == joins.end()) {
+        joins.emplace(
+            key,
+            Join{point, normal}
+        );
     }
-
-    std::vector<BoundaryEdge> result;
-
-    for (auto const& entry : edges) {
-        if (entry.second.count == 1) {
-            result.push_back(entry.second);
-        }
+    else {
+        found->second.normalSum = add(
+            found->second.normalSum,
+            normal
+        );
     }
-
-    return result;
 }
 
-Vec2 getTriangleEdgeNormal(
-    BoundaryEdge const& edge
+void addSegment(
+    std::vector<Segment>& segments,
+    std::map<std::array<long long, 2>, Join>& joins,
+    Vec2 a,
+    Vec2 b,
+    Vec2 normal
 ) {
-    Vec2 a{
-        edge.a.x,
-        edge.a.y
-    };
+    if (length(sub(b, a)) < EPSILON) {
+        return;
+    }
 
-    Vec2 b{
-        edge.b.x,
-        edge.b.y
-    };
+    normal = normalize(normal);
 
-    Vec2 opposite{
-        edge.opposite.x,
-        edge.opposite.y
-    };
+    if (length(normal) < EPSILON) {
+        return;
+    }
 
-    Vec2 direction = sub(b, a);
+    segments.push_back({
+        a,
+        b,
+        normal
+    });
+
+    addJoin(joins, a, normal);
+    addJoin(joins, b, normal);
+}
+
+Vec2 triangleOutsideNormal(
+    ShapePoint const& a,
+    ShapePoint const& b,
+    ShapePoint const& opposite
+) {
+    Vec2 direction{
+        b.x - a.x,
+        b.y - a.y
+    };
 
     double len = length(direction);
 
@@ -233,257 +228,117 @@ Vec2 getTriangleEdgeNormal(
     };
 }
 
-void appendSegmentStamps(
-    std::vector<Stamp>& output,
-    Vec2 a,
-    Vec2 b,
-    Vec2 normal,
-    double spacing
+// Получаем только внешние рёбра триангуляции.
+// Внутренние рёбра не должны превращаться в обводку.
+void buildFromTriangles(
+    std::vector<ShapeTriangle> const& triangles,
+    std::vector<Segment>& segments,
+    std::map<std::array<long long, 2>, Join>& joins
 ) {
-    Vec2 direction = sub(b, a);
-    double len = length(direction);
-
-    if (len < EPSILON) {
-        return;
-    }
-
-    size_t count = std::max<size_t>(
-        1,
-        static_cast<size_t>(
-            std::ceil(len / spacing)
-        )
-    );
-
-    for (size_t i = 0; i < count; i++) {
-        double t0 =
-            static_cast<double>(i) / count;
-
-        double t1 =
-            static_cast<double>(i + 1) / count;
-
-        Vec2 start = add(
-            a,
-            mul(direction, t0)
-        );
-
-        Vec2 end = add(
-            a,
-            mul(direction, t1)
-        );
-
-        output.push_back({
-            start,
-            end,
-            normal
-        });
-    }
-}
-
-Vec2 pointAtDistance(
-    std::vector<ShapePoint> const& ring,
-    std::vector<double> const& cumulative,
-    double distance
-) {
-    size_t count = ring.size();
-
-    if (count < 2) {
-        return {};
-    }
-
-    double perimeter = cumulative.back();
-
-    if (perimeter < EPSILON) {
-        return {};
-    }
-
-    distance = std::fmod(distance, perimeter);
-
-    if (distance < 0.0) {
-        distance += perimeter;
-    }
-
-    for (size_t i = 0; i < count; i++) {
-        double startDistance = cumulative[i];
-        double endDistance = cumulative[i + 1];
-
-        if (distance > endDistance) {
-            continue;
-        }
-
-        double segmentLength =
-            endDistance - startDistance;
-
-        if (segmentLength < EPSILON) {
-            continue;
-        }
-
-        double t =
-            (distance - startDistance) /
-            segmentLength;
-
-        Vec2 a{
-            ring[i].x,
-            ring[i].y
-        };
-
-        Vec2 b{
-            ring[(i + 1) % count].x,
-            ring[(i + 1) % count].y
-        };
-
-        return add(
-            a,
-            mul(sub(b, a), t)
-        );
-    }
-
-    return {
-        ring.front().x,
-        ring.front().y
+    struct EdgeData {
+        Vec2 a;
+        Vec2 b;
+        Vec2 opposite;
+        int count = 0;
     };
-}
 
-// Равномерно распределяем квадратики по всему контуру.
-// Благодаря этому короткие сегменты кривых не создают
-// отдельный объект каждый раз.
-void appendContourStamps(
-    std::vector<Stamp>& output,
-    std::vector<ShapePoint> const& ring,
-    double spacing,
-    bool isHole
-) {
-    if (ring.size() < 3) {
-        return;
+    std::map<
+        std::array<long long, 4>,
+        EdgeData
+    > edges;
+
+    for (auto const& triangle : triangles) {
+        for (int i = 0; i < 3; i++) {
+            auto const& a = triangle.points[i];
+            auto const& b = triangle.points[(i + 1) % 3];
+            auto const& c = triangle.points[(i + 2) % 3];
+
+            Vec2 va{a.x, a.y};
+            Vec2 vb{b.x, b.y};
+            Vec2 vc{c.x, c.y};
+
+            auto key = edgeKey(va, vb);
+
+            auto found = edges.find(key);
+
+            if (found == edges.end()) {
+                edges.emplace(
+                    key,
+                    EdgeData{
+                        va,
+                        vb,
+                        vc,
+                        1
+                    }
+                );
+            }
+            else {
+                found->second.count++;
+            }
+        }
     }
 
-    std::vector<double> cumulative;
-    cumulative.reserve(ring.size() + 1);
+    for (auto const& entry : edges) {
+        auto const& edge = entry.second;
 
-    cumulative.push_back(0.0);
-
-    for (size_t i = 0; i < ring.size(); i++) {
-        Vec2 a{
-            ring[i].x,
-            ring[i].y
-        };
-
-        Vec2 b{
-            ring[(i + 1) % ring.size()].x,
-            ring[(i + 1) % ring.size()].y
-        };
-
-        cumulative.push_back(
-            cumulative.back() + length(sub(b, a))
-        );
-    }
-
-    double perimeter = cumulative.back();
-
-    if (perimeter < EPSILON) {
-        return;
-    }
-
-    double signedArea = ringArea(ring);
-
-    if (std::abs(signedArea) < EPSILON) {
-        return;
-    }
-
-    double orientation =
-        signedArea > 0.0 ? 1.0 : -1.0;
-
-    if (isHole) {
-        orientation *= -1.0;
-    }
-
-    size_t count = std::max<size_t>(
-        1,
-        static_cast<size_t>(
-            std::ceil(perimeter / spacing)
-        )
-    );
-
-    double actualSpacing =
-        perimeter / static_cast<double>(count);
-
-    for (size_t i = 0; i < count; i++) {
-        double startDistance =
-            i * actualSpacing;
-
-        double endDistance =
-            (i + 1) * actualSpacing;
-
-        Vec2 a = pointAtDistance(
-            ring,
-            cumulative,
-            startDistance
-        );
-
-        Vec2 b = pointAtDistance(
-            ring,
-            cumulative,
-            endDistance
-        );
-
-        Vec2 direction = normalize(sub(b, a));
-
-        if (length(direction) < EPSILON) {
+        if (edge.count != 1) {
             continue;
         }
 
-        Vec2 normal{
-            direction.y * orientation,
-            -direction.x * orientation
-        };
+        Vec2 normal = triangleOutsideNormal(
+            {edge.a.x, edge.a.y},
+            {edge.b.x, edge.b.y},
+            {edge.opposite.x, edge.opposite.y}
+        );
 
-        output.push_back({
-            a,
-            b,
+        addSegment(
+            segments,
+            joins,
+            edge.a,
+            edge.b,
             normal
-        });
+        );
     }
 }
 
-std::vector<Stamp> buildContourStamps(
-    std::vector<std::vector<ShapePoint>> const& contours
+// Обработка контуров, включая отверстия.
+// Используется в том числе Text Studio.
+void buildFromContours(
+    std::vector<std::vector<ShapePoint>> const& contours,
+    std::vector<Segment>& segments,
+    std::map<std::array<long long, 2>, Join>& joins
 ) {
-    std::vector<Stamp> result;
-
-    double spacing = std::max(
-        4.0,
-        static_cast<double>(
-            g_shapeOutlineSettings.spacing
-        )
-    );
-
-    for (size_t ringIndex = 0;
-         ringIndex < contours.size();
-         ringIndex++) {
-
+    for (
+        size_t ringIndex = 0;
+        ringIndex < contours.size();
+        ringIndex++
+    ) {
         auto const& ring = contours[ringIndex];
 
         if (ring.size() < 3) {
             continue;
         }
 
-        double area = std::abs(ringArea(ring));
+        double area = ringArea(ring);
 
-        if (area < EPSILON) {
+        if (std::abs(area) < EPSILON) {
             continue;
         }
 
         int depth = 0;
 
-        for (size_t other = 0;
-             other < contours.size();
-             other++) {
-
+        for (
+            size_t other = 0;
+            other < contours.size();
+            other++
+        ) {
             if (other == ringIndex) {
                 continue;
             }
 
             if (
-                std::abs(ringArea(contours[other])) > area &&
+                std::abs(ringArea(contours[other])) >
+                    std::abs(area) &&
                 pointInsideRing(
                     ring.front(),
                     contours[other]
@@ -495,162 +350,207 @@ std::vector<Stamp> buildContourStamps(
 
         bool isHole = (depth % 2) != 0;
 
-        appendContourStamps(
-            result,
-            ring,
-            spacing,
-            isHole
-        );
-    }
+        double orientation =
+            area > 0.0 ? 1.0 : -1.0;
 
-    return result;
+        if (isHole) {
+            orientation *= -1.0;
+        }
+
+        for (size_t i = 0; i < ring.size(); i++) {
+            auto const& a = ring[i];
+            auto const& b = ring[(i + 1) % ring.size()];
+
+            Vec2 va{a.x, a.y};
+            Vec2 vb{b.x, b.y};
+
+            Vec2 direction = sub(vb, va);
+            double len = length(direction);
+
+            if (len < EPSILON) {
+                continue;
+            }
+
+            Vec2 normal{
+                direction.y / len * orientation,
+                -direction.x / len * orientation
+            };
+
+            addSegment(
+                segments,
+                joins,
+                va,
+                vb,
+                normal
+            );
+        }
+    }
 }
 
-std::vector<Stamp> buildTriangleStamps(
-    std::vector<ShapeTriangle> const& triangles
-) {
-    std::vector<Stamp> result;
+double positiveDegrees(double radians) {
+    double degrees = radians * 180.0 / PI;
 
-    double spacing = std::max(
-        4.0,
-        static_cast<double>(
-            g_shapeOutlineSettings.spacing
-        )
-    );
+    degrees = std::fmod(degrees, 360.0);
 
-    auto edges = getBoundaryEdges(triangles);
-
-    for (auto const& edge : edges) {
-        Vec2 a{
-            edge.a.x,
-            edge.a.y
-        };
-
-        Vec2 b{
-            edge.b.x,
-            edge.b.y
-        };
-
-        Vec2 normal = getTriangleEdgeNormal(edge);
-
-        appendSegmentStamps(
-            result,
-            a,
-            b,
-            normal,
-            spacing
-        );
+    if (degrees < 0.0) {
+        degrees += 360.0;
     }
 
-    return result;
+    return degrees;
 }
 
-bool createSquareStamp(
-    Stamp const& stamp,
-    cocos2d::CCArray* objects,
-    int colorID
+// Преобразование параллелограмма в декоративный
+// квадратный объект по принципу Allium.
+GameObject* createAlliumParallelogram(
+    LevelEditorLayer* editor,
+    Vec2 p1,
+    Vec2 p2,
+    Vec2 p4,
+    cocos2d::CCArray* output
 ) {
-    auto editor = LevelEditorLayer::get();
-
-    if (!editor || !objects) {
-        return false;
+    if (!editor || !output) {
+        return nullptr;
     }
 
-    Vec2 direction = sub(stamp.b, stamp.a);
-    double segmentLength = length(direction);
+    Vec2 i{
+        -(p4.x - p1.x) / SQUARE_SIZE,
+        -(p4.y - p1.y) / SQUARE_SIZE
+    };
 
-    if (segmentLength < EPSILON) {
-        return false;
+    Vec2 j{
+        (p2.x - p1.x) / SQUARE_SIZE,
+        (p2.y - p1.y) / SQUARE_SIZE
+    };
+
+    double iLength = length(i);
+    double jLength = length(j);
+
+    if (
+        iLength < 0.001 ||
+        jLength < 0.001
+    ) {
+        return nullptr;
     }
 
-    Vec2 tangent = normalize(direction);
+    double rotationY =
+        -std::atan2(i.y, i.x);
 
-    double width = std::max(
-        1.0,
-        static_cast<double>(
-            g_shapeOutlineSettings.scale * OBJECT_SIZE
-        )
-    );
-
-    // Небольшое перекрытие соседних квадратиков
-    // помогает избежать щелей на стыках.
-    double overlap = std::min(
-        width * 0.25,
-        segmentLength * 0.25
-    );
-
-    double finalLength =
-        segmentLength + overlap * 2.0;
-
-    Vec2 center = mul(
-        add(stamp.a, stamp.b),
-        0.5
-    );
-
-    center = add(
-        center,
-        mul(
-            normalize(stamp.normal),
-            g_shapeOutlineSettings.offset
-        )
-    );
-
-    float angle = static_cast<float>(
-        -std::atan2(tangent.y, tangent.x) *
-        180.0 / PI
-    );
+    double rotationX =
+        PI * 0.5 - std::atan2(j.y, j.x);
 
     cocos2d::CCPoint position(
-        static_cast<float>(center.x),
-        static_cast<float>(center.y)
+        static_cast<float>((p2.x + p4.x) * 0.5),
+        static_cast<float>((p2.y + p4.y) * 0.5)
     );
 
-    // ID 1 — обычный квадратный блок GD.
     auto object = editor->createObject(
-        1,
+        SQUARE_OBJECT_ID,
         position,
         false
     );
 
     if (!object) {
-        return false;
+        return nullptr;
     }
 
-    object->setRotation(angle);
+    object->setRotationX(
+        static_cast<float>(
+            positiveDegrees(rotationX)
+        )
+    );
+
+    object->setRotationY(
+        static_cast<float>(
+            positiveDegrees(rotationY)
+        )
+    );
 
     object->updateCustomScaleX(
-        static_cast<float>(
-            finalLength / OBJECT_SIZE
-        )
+        static_cast<float>(iLength)
     );
 
     object->updateCustomScaleY(
-        static_cast<float>(
-            width / OBJECT_SIZE
-        )
+        static_cast<float>(jLength)
     );
 
+    // Белый цвет, как у стандартной кисти Allium.
     if (object->m_baseColor) {
-        object->m_baseColor->m_colorID = colorID;
+        object->m_baseColor->m_colorID = 0;
         object->m_updateParents = true;
     }
 
     if (object->m_detailColor) {
-        object->m_detailColor->m_colorID = colorID;
+        object->m_detailColor->m_colorID = 0;
         object->m_updateParents = true;
     }
 
-    objects->addObject(object);
+    output->addObject(object);
 
     if (editor->m_undoObjects) {
         editor->m_undoObjects->removeLastObject();
     }
 
-    return true;
+    return object;
 }
 
-bool generatePolygonGeometry(
-    std::vector<Stamp> const& stamps
+// Круглые соединения между сегментами.
+// Они закрывают углы и не дают появляться щелям.
+GameObject* createAlliumCircle(
+    LevelEditorLayer* editor,
+    Vec2 center,
+    double radius,
+    cocos2d::CCArray* output
+) {
+    if (
+        !editor ||
+        !output ||
+        radius < EPSILON
+    ) {
+        return nullptr;
+    }
+
+    auto object = editor->createObject(
+        CIRCLE_OBJECT_ID,
+        cocos2d::CCPoint(
+            static_cast<float>(center.x),
+            static_cast<float>(center.y)
+        ),
+        false
+    );
+
+    if (!object) {
+        return nullptr;
+    }
+
+    float scale = static_cast<float>(
+        (radius * 2.0) / CIRCLE_SIZE
+    );
+
+    object->updateCustomScaleX(scale);
+    object->updateCustomScaleY(scale);
+
+    if (object->m_baseColor) {
+        object->m_baseColor->m_colorID = 0;
+        object->m_updateParents = true;
+    }
+
+    if (object->m_detailColor) {
+        object->m_detailColor->m_colorID = 0;
+        object->m_updateParents = true;
+    }
+
+    output->addObject(object);
+
+    if (editor->m_undoObjects) {
+        editor->m_undoObjects->removeLastObject();
+    }
+
+    return object;
+}
+
+bool generateGeometry(
+    std::vector<Segment> const& segments,
+    std::map<std::array<long long, 2>, Join> const& joins
 ) {
     auto editor = LevelEditorLayer::get();
     auto ui = EditorUI::get();
@@ -658,12 +558,9 @@ bool generatePolygonGeometry(
     if (
         !editor ||
         !editor->m_objectLayer ||
-        !ui
+        !ui ||
+        segments.empty()
     ) {
-        return false;
-    }
-
-    if (stamps.empty()) {
         return false;
     }
 
@@ -673,21 +570,58 @@ bool generatePolygonGeometry(
         return false;
     }
 
-    int colorID = 0;
+    // SIZE задаёт реальную ширину полосы.
+    double width = std::max(
+        1.0,
+        static_cast<double>(
+            g_shapeOutlineSettings.scale * SQUARE_SIZE
+        )
+    );
 
-    if (
-        ui->m_selectedObject &&
-        ui->m_selectedObject->m_baseColor
-    ) {
-        colorID =
-            ui->m_selectedObject->m_baseColor->m_colorID;
+    double halfWidth = width * 0.5;
+    double offset = g_shapeOutlineSettings.offset;
+
+    // Один непрерывный параллелограмм на каждое ребро.
+    for (auto const& segment : segments) {
+        Vec2 shift = mul(segment.normal, offset);
+
+        Vec2 a = add(segment.a, shift);
+        Vec2 b = add(segment.b, shift);
+
+        Vec2 side = mul(
+            segment.normal,
+            halfWidth
+        );
+
+        createAlliumParallelogram(
+            editor,
+            add(a, side),
+            add(b, side),
+            sub(a, side),
+            objects
+        );
     }
 
-    for (auto const& stamp : stamps) {
-        createSquareStamp(
-            stamp,
-            objects,
-            colorID
+    // Заполняем стыки кругами.
+    for (auto const& entry : joins) {
+        auto const& join = entry.second;
+
+        Vec2 normal = normalize(join.normalSum);
+
+        if (length(normal) < EPSILON) {
+            normal = {0.0, 1.0};
+        }
+
+        Vec2 center = add(
+            join.point,
+            mul(normal, offset)
+        );
+
+        createAlliumCircle(
+            editor,
+            center,
+            halfWidth,
+            objects
         );
     }
 
@@ -710,11 +644,55 @@ bool generatePolygonGeometry(
     }
 
     log::info(
-        "Polygon Outline: generated {} stretched squares",
+        "Polygon Outline: generated {} Allium geometry objects",
         objects->count()
     );
 
     return true;
+}
+
+bool generateFromTriangles(
+    std::vector<ShapeTriangle> const& triangles
+) {
+    std::vector<Segment> segments;
+
+    std::map<
+        std::array<long long, 2>,
+        Join
+    > joins;
+
+    buildFromTriangles(
+        triangles,
+        segments,
+        joins
+    );
+
+    return generateGeometry(
+        segments,
+        joins
+    );
+}
+
+bool generateFromContours(
+    std::vector<std::vector<ShapePoint>> const& contours
+) {
+    std::vector<Segment> segments;
+
+    std::map<
+        std::array<long long, 2>,
+        Join
+    > joins;
+
+    buildFromContours(
+        contours,
+        segments,
+        joins
+    );
+
+    return generateGeometry(
+        segments,
+        joins
+    );
 }
 
 } // namespace
@@ -744,12 +722,14 @@ bool shapeOutlineGenerateConfiguredFromTriangles(
     }
 
     if (!g_shapeOutlineSettings.polygonMode) {
-        return shapeOutlineGenerateFromTriangles(triangles);
+        return shapeOutlineGenerateFromTriangles(
+            triangles
+        );
     }
 
-    auto stamps = buildTriangleStamps(triangles);
-
-    return generatePolygonGeometry(stamps);
+    return generateFromTriangles(
+        triangles
+    );
 }
 
 bool shapeOutlineGenerateConfiguredFromContours(
@@ -762,12 +742,14 @@ bool shapeOutlineGenerateConfiguredFromContours(
     }
 
     if (!g_shapeOutlineSettings.polygonMode) {
-        return shapeOutlineGenerateFromContours(contours);
+        return shapeOutlineGenerateFromContours(
+            contours
+        );
     }
 
-    auto stamps = buildContourStamps(contours);
-
-    return generatePolygonGeometry(stamps);
+    return generateFromContours(
+        contours
+    );
 }
 
 bool shapeOutlineGenerateConfiguredFromPolygon(
