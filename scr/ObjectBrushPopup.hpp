@@ -537,7 +537,8 @@ protected:
         brushModeLabel->setPosition({170.f, 55.f});
         m_mainLayer->addChild(brushModeLabel);
 
-        auto updateMode = [brushModeLabel]() {
+        // FIX: захватываем this, чтобы вызвать метод класса.
+        auto updateMode = [this, brushModeLabel]() {
             brushModeLabel->setString(
                 getBrushModeName()
             );
