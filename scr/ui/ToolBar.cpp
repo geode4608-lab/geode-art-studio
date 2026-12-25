@@ -1,6 +1,7 @@
 
 #include "ToolBar.hpp"
 #include "UIHelpers.hpp"
+#include "EditorInput.hpp"
 
 #include "../ArtStudioPopup.hpp"
 #include "../ObjectBrushPopup.hpp"
@@ -54,7 +55,26 @@ namespace art_studio_ui {
             buttons.push_back(button);
         };
 
-        // Object Settings.
+
+        // ----------------------------------------------------
+        // OBJECT BRUSH SETTINGS — FIRST BUTTON
+        // ----------------------------------------------------
+
+        addButton(
+            "Settings.png"_spr,
+            "allium-plus-brush-settings",
+            [](CCMenuItemSpriteExtra*) {
+                if (auto popup = ObjectBrushPopup::create()) {
+                    popup->show();
+                }
+            }
+        );
+
+
+        // ----------------------------------------------------
+        // OBJECT SETTINGS
+        // ----------------------------------------------------
+
         addButton(
             "ParameterTool.png"_spr,
             "allium-plus-object-settings",
@@ -65,7 +85,11 @@ namespace art_studio_ui {
             }
         );
 
-        // Object Brush.
+
+        // ----------------------------------------------------
+        // OBJECT BRUSH
+        // ----------------------------------------------------
+
         addButton(
             "BrushTool.png"_spr,
             "allium-plus-object-brush",
@@ -78,31 +102,19 @@ namespace art_studio_ui {
 
                         return;
                     }
-
-                    g_brushSequentialIndex = 0;
-                    g_brushActive = true;
-                }
-                else {
-                    g_brushActive = false;
-                    clearGlobalBrushPreview();
                 }
 
-                updateBrushButtonVisual();
+                editor_input::toggleBrushTool(
+                    EditorUI::get()
+                );
             }
         );
 
-        // Object Brush Settings.
-        addButton(
-            "Settings.png"_spr,
-            "allium-plus-brush-settings",
-            [](CCMenuItemSpriteExtra*) {
-                if (auto popup = ObjectBrushPopup::create()) {
-                    popup->show();
-                }
-            }
-        );
 
-        // Shape Editor.
+        // ----------------------------------------------------
+        // SHAPE EDITOR
+        // ----------------------------------------------------
+
         addButton(
             "PolygonTool.png"_spr,
             "allium-plus-shape-editor",
@@ -113,7 +125,11 @@ namespace art_studio_ui {
             }
         );
 
-        // Shape Presets.
+
+        // ----------------------------------------------------
+        // SHAPE PRESETS
+        // ----------------------------------------------------
+
         addButton(
             "ShapeTool.png"_spr,
             "allium-plus-shape-presets",
@@ -132,7 +148,11 @@ namespace art_studio_ui {
             }
         );
 
-        // Lasso Tool.
+
+        // ----------------------------------------------------
+        // LASSO TOOL
+        // ----------------------------------------------------
+
         addButton(
             "LassoTool.png"_spr,
             "allium-plus-lasso-tool",
@@ -143,6 +163,8 @@ namespace art_studio_ui {
                     g_brushActive = false;
                     clearGlobalBrushPreview();
                     updateBrushButtonVisual();
+
+                    lasso_tool::setActive(false);
 
                     fill_tool::setActive(false);
 
@@ -158,7 +180,11 @@ namespace art_studio_ui {
             }
         );
 
-        // Fill Tool.
+
+        // ----------------------------------------------------
+        // FILL TOOL
+        // ----------------------------------------------------
+
         addButton(
             "FillTool.png"_spr,
             "allium-plus-fill-tool",
@@ -166,8 +192,6 @@ namespace art_studio_ui {
                 bool enable = !fill_tool::isActive();
 
                 if (enable) {
-                    // Выключаем инструменты, которые тоже
-                    // перехватывают касания редактора.
                     g_brushActive = false;
                     clearGlobalBrushPreview();
                     updateBrushButtonVisual();
@@ -184,7 +208,11 @@ namespace art_studio_ui {
             }
         );
 
-        // Text Studio.
+
+        // ----------------------------------------------------
+        // TEXT STUDIO
+        // ----------------------------------------------------
+
         addButton(
             "TextTool.png"_spr,
             "allium-plus-text-studio",
