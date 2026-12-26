@@ -1,4 +1,3 @@
-
 #include "ShapeOutlineGenerator.hpp"
 #include "ArtStudioCore.hpp"
 
@@ -332,13 +331,15 @@ void buildFromContours(
 }
 
 // ------------------------------------------------------------
-// НОВОЕ: все уникальные рёбра отдельных треугольников.
+// Все уникальные рёбра отдельных треугольников.
 //
 // Общие стороны двух соседних треугольников добавляются
 // только один раз. Внутренние рёбра при этом сохраняются.
 //
-// Для этого режима не используется определение вложенности
-// контуров: треугольники не являются независимыми отверстиями.
+// Дополнительно длинные рёбра разбиваются в точках,
+// где к ним примыкают более короткие рёбра соседних
+// треугольников. Это предотвращает двойную обводку
+// при несовпадающем разбиении общих сторон.
 // ------------------------------------------------------------
 
 void buildFromTriangleContours(
@@ -350,7 +351,34 @@ void buildFromTriangleContours(
         Vec2 b;
     };
 
-    std::map<std::array<long long, 4>, EdgeData> edges;
+    // Сначала собираем все уникальные вершины.
+    std::map<
+        std::array<long long, 2>,
+        Vec2
+    > uniqueVertices;
+
+    for (auto const& triangle : contours) {
+        for (auto const& point : triangle) {
+            Vec2 p{point.x, point.y};
+            uniqueVertices[pointKey(p)] = p;
+        }
+    }
+
+    std::vector<Vec2> vertices;
+    vertices.reserve(uniqueVertices.size());
+
+    for (auto const& entry : uniqueVertices) {
+        vertices.push_back(entry.second);
+    }
+
+    // Здесь будут храниться уже разбитые уникальные рёбра.
+    std::map<
+        std::array<long long, 4>,
+        EdgeData
+    > edges;
+
+    constexpr double POINT_ON_EDGE_EPSILON = 0.01;
+    constexpr double PARAMETER_EPSILON = 0.00001;
 
     for (auto const& triangle : contours) {
         if (triangle.size() != 3) {
@@ -368,31 +396,96 @@ void buildFromTriangleContours(
                 triangle[(i + 1) % 3].y
             };
 
-            if (length(sub(b, a)) < EPSILON) {
+            Vec2 direction = sub(b, a);
+            double edgeLength = length(direction);
+
+            if (edgeLength < EPSILON) {
                 continue;
             }
 
-            auto key = edgeKey(a, b);
+            double lengthSquared = dot(
+                direction,
+                direction
+            );
 
-            if (edges.find(key) == edges.end()) {
-                // Используем стабильный порядок концов ребра.
-                // Благодаря этому направление нормали не зависит
-                // от порядка вершин соседних треугольников.
-                auto ka = pointKey(a);
-                auto kb = pointKey(b);
+            std::vector<std::pair<double, Vec2>> pointsOnEdge;
 
-                if (kb < ka) {
-                    std::swap(a, b);
+            pointsOnEdge.push_back({0.0, a});
+            pointsOnEdge.push_back({1.0, b});
+
+            // Ищем все вершины, лежащие на текущем ребре.
+            for (auto const& vertex : vertices) {
+                double t = dot(
+                    sub(vertex, a),
+                    direction
+                ) / lengthSquared;
+
+                if (
+                    t <= PARAMETER_EPSILON ||
+                    t >= 1.0 - PARAMETER_EPSILON
+                ) {
+                    continue;
                 }
 
+                Vec2 projected = add(
+                    a,
+                    mul(direction, t)
+                );
+
+                double distance = length(
+                    sub(vertex, projected)
+                );
+
+                if (distance <= POINT_ON_EDGE_EPSILON) {
+                    pointsOnEdge.push_back({
+                        t,
+                        vertex
+                    });
+                }
+            }
+
+            // Сортируем точки вдоль ребра.
+            std::sort(
+                pointsOnEdge.begin(),
+                pointsOnEdge.end(),
+                [](auto const& lhs, auto const& rhs) {
+                    return lhs.first < rhs.first;
+                }
+            );
+
+            // Создаём отдельные участки между соседними точками.
+            for (
+                size_t pointIndex = 0;
+                pointIndex + 1 < pointsOnEdge.size();
+                pointIndex++
+            ) {
+                Vec2 partA = pointsOnEdge[pointIndex].second;
+                Vec2 partB = pointsOnEdge[pointIndex + 1].second;
+
+                if (length(sub(partB, partA)) < EPSILON) {
+                    continue;
+                }
+
+                auto key = edgeKey(partA, partB);
+
+                auto ka = pointKey(partA);
+                auto kb = pointKey(partB);
+
+                // Сохраняем стабильный порядок концов.
+                if (kb < ka) {
+                    std::swap(partA, partB);
+                }
+
+                // Совпадающие участки будут добавлены только один раз.
                 edges.emplace(
                     key,
-                    EdgeData{a, b}
+                    EdgeData{partA, partB}
                 );
             }
         }
     }
 
+    // Превращаем уникальные участки в сегменты обводки.
     for (auto const& entry : edges) {
         auto const& edge = entry.second;
 
@@ -404,9 +497,6 @@ void buildFromTriangleContours(
             continue;
         }
 
-        // Единая нормаль для полосы вокруг ребра.
-        // Полоса центрируется относительно ребра,
-        // поэтому направление не вызывает вылетов наружу.
         Vec2 normal{
             -direction.y,
             direction.x
@@ -883,7 +973,6 @@ bool generateGeometry(
         Vec2 startNegative;
 
         if (simpleBands) {
-            // Ровная полоса вокруг ребра без miter-пересечений.
             Vec2 positiveNormal = mul(
                 segment.normal,
                 offset + halfWidth
