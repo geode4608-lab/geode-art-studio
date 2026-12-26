@@ -1,3 +1,4 @@
+
 #include "EditorInput.hpp"
 
 #include "../LassoTool.hpp"
@@ -14,6 +15,10 @@
 BrushMode g_brushMode = BrushMode::Stamp;
 BrushSource g_brushSource = BrushSource::BlockSet;
 float g_geometryBrushWidth = 30.f;
+bool g_brushFreePlacement = false;
+
+static bool s_hasLastFreeStamp = false;
+static cocos2d::CCPoint s_lastFreeStampPosition = cocos2d::CCPointZero;
 
 namespace editor_input {
 
@@ -26,6 +31,7 @@ namespace editor_input {
 
     void reset(ArtStudioEditorInputState& state) {
         state = ArtStudioEditorInputState{};
+        s_hasLastFreeStamp = false;
         s_brushPath.clear();
     }
 
@@ -36,6 +42,7 @@ namespace editor_input {
         state.fillTouchID = -1;
 
         state.brushHasLastCell = false;
+        s_hasLastFreeStamp = false;
 
         s_brushPath.clear();
 
@@ -106,6 +113,10 @@ namespace editor_input {
         EditorUI* editor,
         cocos2d::CCPoint point
     ) {
+        if (g_brushFreePlacement) {
+            return point;
+        }
+
         if (
             !editor ||
             !editor->m_editorLayer ||
@@ -170,12 +181,14 @@ namespace editor_input {
 
         if (gridSize <= 0.f) return;
 
-        auto anchorPosition = editor->getGridSnappedPos(
-            ccp(
-                snappedPosition.x,
-                snappedPosition.y - gridSize * 3.f
-            )
+        auto rawAnchorPosition = ccp(
+            snappedPosition.x,
+            snappedPosition.y - gridSize * 3.f
         );
+
+        auto anchorPosition = g_brushFreePlacement
+            ? rawAnchorPosition
+            : editor->getGridSnappedPos(rawAnchorPosition);
 
         std::string objectData;
 
@@ -340,14 +353,64 @@ namespace editor_input {
             return;
         }
 
-        auto snapped = editor->getGridSnappedPos(
-            objectPoint
-        );
-
         float gridSize =
             editor->m_editorLayer->m_drawGridLayer->m_gridSize;
 
         if (gridSize <= 0.f) return;
+
+        // FREE PLACEMENT
+        if (g_brushFreePlacement) {
+            if (!s_hasLastFreeStamp) {
+                stampBrushCell(editor, state, objectPoint);
+
+                s_lastFreeStampPosition = objectPoint;
+                s_hasLastFreeStamp = true;
+
+                return;
+            }
+
+            auto previous = s_lastFreeStampPosition;
+
+            float distance = pointDistance(
+                previous,
+                objectPoint
+            );
+
+            float spacing = std::max(2.f, gridSize);
+
+            int steps = std::max(
+                1,
+                static_cast<int>(
+                    std::ceil(distance / spacing)
+                )
+            );
+
+            for (int i = 1; i <= steps; ++i) {
+                float t =
+                    static_cast<float>(i) /
+                    static_cast<float>(steps);
+
+                auto position = ccp(
+                    previous.x + (objectPoint.x - previous.x) * t,
+                    previous.y + (objectPoint.y - previous.y) * t
+                );
+
+                stampBrushCell(
+                    editor,
+                    state,
+                    position
+                );
+            }
+
+            s_lastFreeStampPosition = objectPoint;
+
+            return;
+        }
+
+        // ORIGINAL GRID PLACEMENT
+        auto snapped = editor->getGridSnappedPos(
+            objectPoint
+        );
 
         int cellX = static_cast<int>(
             std::lround(
@@ -468,7 +531,10 @@ namespace editor_input {
                 color
             );
         }
-    }    // --------------------------------------------------------
+    }
+
+
+    // --------------------------------------------------------
     // CATMULL-ROM CURVE
     // --------------------------------------------------------
 
@@ -637,8 +703,6 @@ namespace editor_input {
         if (!editor || path.empty()) return;
         if (!editor->m_editorLayer) return;
 
-        // Геометрическая кисть обрабатывает весь путь
-        // как единую линию из прямоугольников и соединений.
         if (g_brushSource == BrushSource::Geometry) {
             geometry_brush::draw(
                 editor->m_editorLayer,
@@ -671,19 +735,21 @@ namespace editor_input {
         std::set<std::pair<int, int>> usedCells;
 
         for (auto const& point : sampled) {
-            auto snapped = editor->getGridSnappedPos(point);
+            auto placement = g_brushFreePlacement
+                ? point
+                : editor->getGridSnappedPos(point);
 
-            int cellX = static_cast<int>(
-                std::lround(
-                    (snapped.x - gridSize * 0.5f) / gridSize
-                )
-            );
+            int cellX = g_brushFreePlacement
+                ? static_cast<int>(std::lround(placement.x * 10.f))
+                : static_cast<int>(std::lround(
+                    (placement.x - gridSize * 0.5f) / gridSize
+                ));
 
-            int cellY = static_cast<int>(
-                std::lround(
-                    (snapped.y - gridSize * 0.5f) / gridSize
-                )
-            );
+            int cellY = g_brushFreePlacement
+                ? static_cast<int>(std::lround(placement.y * 10.f))
+                : static_cast<int>(std::lround(
+                    (placement.y - gridSize * 0.5f) / gridSize
+                ));
 
             if (!usedCells.insert({cellX, cellY}).second) {
                 continue;
@@ -692,7 +758,7 @@ namespace editor_input {
             stampBrushCell(
                 editor,
                 temporaryState,
-                snapped
+                placement
             );
         }
 
@@ -737,7 +803,11 @@ namespace editor_input {
                     editor->m_editorLayer->m_drawGridLayer->m_gridSize;
             }
 
-            if (distance < std::max(2.f, gridSize * 0.25f)) {
+            float minimumDistance = g_brushFreePlacement
+                ? 0.5f
+                : std::max(2.f, gridSize * 0.25f);
+
+            if (distance < minimumDistance) {
                 return;
             }
         }
@@ -876,7 +946,10 @@ namespace editor_input {
             point.x,
             point.y
         });
-    }    // --------------------------------------------------------
+    }
+
+
+    // --------------------------------------------------------
     // SHAPE PRESETS
     // --------------------------------------------------------
 
@@ -1062,6 +1135,7 @@ namespace editor_input {
 
         state.brushTouchID = touch->getID();
         state.brushHasLastCell = false;
+        s_hasLastFreeStamp = false;
 
         if (
             g_brushMode == BrushMode::Stamp &&
@@ -1339,6 +1413,7 @@ namespace editor_input {
 
         state.brushTouchID = -1;
         state.brushHasLastCell = false;
+        s_hasLastFreeStamp = false;
 
         if (g_brushMode == BrushMode::Stamp) {
             clearBrushPreview(state);
