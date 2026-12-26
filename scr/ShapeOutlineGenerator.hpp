@@ -9,6 +9,7 @@
 struct ShapeOutlineSettings {
     bool enabled = false;
     bool polygonMode = false;
+    bool followPolygonContours = false;
     int brushSet = -1;
 
     float spacing = 24.f;
