@@ -129,36 +129,6 @@ namespace geometry_brush {
             return result;
         }
 
-        // Получаем свободный ID для новой группы.
-        int getNextLinkedGroupID(LevelEditorLayer* layer) {
-            int maximumID = 0;
-
-            if (!layer || !layer->m_objectLayer) {
-                return 1;
-            }
-
-            auto children = layer->m_objectLayer->getChildren();
-
-            if (!children) {
-                return 1;
-            }
-
-            for (int i = 0; i < children->count(); i++) {
-                auto object = static_cast<GameObject*>(
-                    children->objectAtIndex(i)
-                );
-
-                if (!object) continue;
-
-                maximumID = std::max(
-                    maximumID,
-                    object->m_linkedGroup
-                );
-            }
-
-            return maximumID + 1;
-        }
-
         GameObject* createDecorativeObject(
             LevelEditorLayer* layer,
             int objectID,
@@ -181,7 +151,6 @@ namespace geometry_brush {
             return object;
         }
 
-        // Создаёт прямоугольник строго вдоль направления start -> end.
         void createRectangle(
             LevelEditorLayer* layer,
             cocos2d::CCPoint const& start,
@@ -368,27 +337,36 @@ namespace geometry_brush {
 
         if (created.empty()) return;
 
-        // Все объекты одного мазка получают общий Link ID.
-        int linkedGroupID = getNextLinkedGroupID(layer);
-
         auto objects = CCArray::create();
 
         for (auto object : created) {
-            if (!object) continue;
+            if (object) {
+                objects->addObject(object);
+            }
+        }
 
-            object->m_linkedGroup = linkedGroupID;
-            objects->addObject(object);
+        if (objects->count() == 0) return;
+
+        // ========================================================
+        // ЛИНКОВКА — ТОЧНО ТАК ЖЕ, КАК В ГЕНЕРАТОРЕ ПОЛИГОНОВ
+        // ========================================================
+
+        auto ui = EditorUI::get();
+
+        if (ui) {
+            ui->deselectAll();
+            ui->selectObjects(objects, false);
+            ui->onGroupSticky(nullptr);
+            ui->deselectAll();
         }
 
         // Один мазок — одна операция Undo.
-        if (objects->count() > 0) {
-            layer->m_undoObjects->addObject(
-                UndoObject::createWithArray(
-                    objects,
-                    UndoCommand::Paste
-                )
-            );
-        }
+        layer->m_undoObjects->addObject(
+            UndoObject::createWithArray(
+                objects,
+                UndoCommand::Paste
+            )
+        );
     }
 
 }
