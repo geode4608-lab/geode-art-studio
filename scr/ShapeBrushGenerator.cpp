@@ -354,8 +354,6 @@ void applyPolygonGenerationSettings(
 ) {
     auto const& settings = g_polygonGenerationSettings;
 
-    // Расширяем каждый треугольник от его центра.
-    // Это создаёт небольшое перекрытие между соседними объектами.
     const double padding = std::clamp(
         static_cast<double>(settings.trianglePadding),
         0.0,
@@ -383,8 +381,6 @@ void applyPolygonGenerationSettings(
         }
     }
 
-    // Случайные опорные точки: выбранные треугольники делятся
-    // на три меньших, сходящихся к случайной внутренней точке.
     const double chance = std::clamp(
         static_cast<double>(settings.randomAnchors),
         0.0,
@@ -412,7 +408,6 @@ void applyPolygonGenerationSettings(
         auto const& b = triangle.points[1];
         auto const& c = triangle.points[2];
 
-        // Равномерная случайная точка внутри треугольника.
         double root = std::sqrt(unit(randomEngine));
         double second = unit(randomEngine);
 
@@ -448,10 +443,6 @@ bool shapeEditorGenerateTriangles() {
     auto const& fillDrawings = shapeEditorGetFillDrawings();
 
     if (!fillDrawings.empty()) {
-        // ====================================================
-        // FILL TOOL: ГЕНЕРИРУЕМ ВСЕ СОХРАНЁННЫЕ ЧЕРТЕЖИ
-        // ====================================================
-
         std::size_t successfulDrawings = 0;
 
         for (auto const& drawing : fillDrawings) {
@@ -488,10 +479,6 @@ bool shapeEditorGenerateTriangles() {
         );
     }
     else {
-        // ====================================================
-        // ОБЫЧНЫЙ SHAPE EDITOR / LASSO
-        // ====================================================
-
         if (!g_shapePolygon.closed) {
             return false;
         }
@@ -512,10 +499,6 @@ bool shapeEditorGenerateTriangles() {
     }
 
     applyPolygonGenerationSettings(allTriangles);
-
-    // ========================================================
-    // СОЗДАНИЕ ИГРОВЫХ ОБЪЕКТОВ ДЛЯ ВСЕХ ТРЕУГОЛЬНИКОВ
-    // ========================================================
 
     auto objects = cocos2d::CCArray::create();
 
@@ -633,10 +616,6 @@ bool shapeEditorGenerateTriangles() {
         return false;
     }
 
-    // ========================================================
-    // ОБЩЕЕ ВЫДЕЛЕНИЕ И UNDO ДЛЯ ВСЕХ ЧЕРТЕЖЕЙ
-    // ========================================================
-
     if (ui) {
         ui->deselectAll();
         ui->selectObjects(objects, false);
@@ -653,8 +632,6 @@ bool shapeEditorGenerateTriangles() {
         );
     }
 
-    // Обводка тоже строится сразу по объединённому набору
-    // треугольников, то есть учитывает все залитые области.
     if (!shapeOutlineGenerateConfiguredFromTriangles(allTriangles)) {
         log::warn(
             "Polygons were generated, but their outline could not be created"
