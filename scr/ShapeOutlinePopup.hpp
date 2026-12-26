@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "ArtStudioCore.hpp"
@@ -22,14 +21,15 @@ protected:
         const char* text,
         float x,
         float y,
-        std::function<void()> callback
+        std::function<void()> callback,
+        float buttonWidth = 75.f
     ) {
         auto menu = CCMenu::create();
         menu->setPosition({x, y});
 
         auto sprite = ButtonSprite::create(
             text,
-            75,
+            buttonWidth,
             0,
             0.30f,
             false,
@@ -171,7 +171,8 @@ protected:
     }
 
     bool init() {
-        if (!Popup::init(330.f, 380.f)) {
+        // Было 330 x 380. Теперь окно компактнее.
+        if (!Popup::init(330.f, 290.f)) {
             return false;
         }
 
@@ -180,7 +181,8 @@ protected:
         loadShapeOutlineSettings();
         loadShapeOutlineMode();
 
-        addButton("TOGGLE", 165.f, 345.f, [this]() {
+        // Верхний ряд: включение и выбор типа.
+        addButton("TOGGLE", 85.f, 245.f, [this]() {
             g_shapeOutlineSettings.enabled =
                 !g_shapeOutlineSettings.enabled;
 
@@ -192,47 +194,49 @@ protected:
             "bigFont.fnt"
         );
 
-        m_toggleLabel->setScale(0.28f);
-        m_toggleLabel->setPosition({165.f, 325.f});
+        m_toggleLabel->setScale(0.23f);
+        m_toggleLabel->setPosition({85.f, 226.f});
         m_mainLayer->addChild(m_toggleLabel);
 
-        addButton("CHANGE TYPE", 165.f, 285.f, [this]() {
+        addButton("CHANGE TYPE", 245.f, 245.f, [this]() {
             g_shapeOutlineSettings.polygonMode =
                 !g_shapeOutlineSettings.polygonMode;
 
             updateLabels();
-        });
+        }, 95.f);
 
         m_typeLabel = CCLabelBMFont::create(
             "",
             "bigFont.fnt"
         );
 
-        m_typeLabel->setScale(0.27f);
-        m_typeLabel->setPosition({165.f, 265.f});
+        m_typeLabel->setScale(0.23f);
+        m_typeLabel->setPosition({245.f, 226.f});
         m_mainLayer->addChild(m_typeLabel);
 
-        addButton("OUTLINE PATH", 165.f, 225.f, [this]() {
+        // Второй ряд: выбор контура.
+        addButton("OUTLINE PATH", 165.f, 190.f, [this]() {
             g_shapeOutlineSettings.followPolygonContours =
                 !g_shapeOutlineSettings.followPolygonContours;
 
             updateLabels();
-        });
+        }, 95.f);
 
         m_pathLabel = CCLabelBMFont::create(
             "",
             "bigFont.fnt"
         );
 
-        m_pathLabel->setScale(0.25f);
-        m_pathLabel->setPosition({165.f, 205.f});
+        m_pathLabel->setScale(0.22f);
+        m_pathLabel->setPosition({165.f, 171.f});
         m_mainLayer->addChild(m_pathLabel);
 
-        addButton("PREV", 65.f, 165.f, [this]() {
+        // Выбор набора.
+        addButton("PREV", 65.f, 132.f, [this]() {
             changeSet(-1);
         });
 
-        addButton("NEXT", 265.f, 165.f, [this]() {
+        addButton("NEXT", 265.f, 132.f, [this]() {
             changeSet(1);
         });
 
@@ -241,11 +245,12 @@ protected:
             "bigFont.fnt"
         );
 
-        m_setLabel->setScale(0.24f);
-        m_setLabel->setPosition({165.f, 165.f});
+        m_setLabel->setScale(0.23f);
+        m_setLabel->setPosition({165.f, 132.f});
         m_mainLayer->addChild(m_setLabel);
 
-        addButton("SIZE -", 75.f, 115.f, [this]() {
+        // SIZE.
+        addButton("SIZE -", 65.f, 88.f, [this]() {
             g_shapeOutlineSettings.scale =
                 std::max(
                     0.05f,
@@ -255,7 +260,7 @@ protected:
             updateLabels();
         });
 
-        addButton("SIZE +", 255.f, 115.f, [this]() {
+        addButton("SIZE +", 265.f, 88.f, [this]() {
             g_shapeOutlineSettings.scale =
                 std::min(
                     10.f,
@@ -270,11 +275,12 @@ protected:
             "bigFont.fnt"
         );
 
-        m_sizeLabel->setScale(0.27f);
-        m_sizeLabel->setPosition({165.f, 115.f});
+        m_sizeLabel->setScale(0.25f);
+        m_sizeLabel->setPosition({165.f, 88.f});
         m_mainLayer->addChild(m_sizeLabel);
 
-        addButton("GAP -", 75.f, 75.f, [this]() {
+        // GAP.
+        addButton("GAP -", 65.f, 53.f, [this]() {
             g_shapeOutlineSettings.spacing =
                 std::max(
                     4.f,
@@ -284,7 +290,7 @@ protected:
             updateLabels();
         });
 
-        addButton("GAP +", 255.f, 75.f, [this]() {
+        addButton("GAP +", 265.f, 53.f, [this]() {
             g_shapeOutlineSettings.spacing =
                 std::min(
                     200.f,
@@ -299,11 +305,12 @@ protected:
             "bigFont.fnt"
         );
 
-        m_spacingLabel->setScale(0.27f);
-        m_spacingLabel->setPosition({165.f, 75.f});
+        m_spacingLabel->setScale(0.25f);
+        m_spacingLabel->setPosition({165.f, 53.f});
         m_mainLayer->addChild(m_spacingLabel);
 
-        addButton("OFFSET -", 75.f, 35.f, [this]() {
+        // OFFSET.
+        addButton("OFFSET -", 65.f, 18.f, [this]() {
             g_shapeOutlineSettings.offset =
                 std::max(
                     -200.f,
@@ -311,9 +318,9 @@ protected:
                 );
 
             updateLabels();
-        });
+        }, 85.f);
 
-        addButton("OFFSET +", 255.f, 35.f, [this]() {
+        addButton("OFFSET +", 265.f, 18.f, [this]() {
             g_shapeOutlineSettings.offset =
                 std::min(
                     200.f,
@@ -321,15 +328,15 @@ protected:
                 );
 
             updateLabels();
-        });
+        }, 85.f);
 
         m_offsetLabel = CCLabelBMFont::create(
             "",
             "bigFont.fnt"
         );
 
-        m_offsetLabel->setScale(0.27f);
-        m_offsetLabel->setPosition({165.f, 35.f});
+        m_offsetLabel->setScale(0.25f);
+        m_offsetLabel->setPosition({165.f, 18.f});
         m_mainLayer->addChild(m_offsetLabel);
 
         updateLabels();
