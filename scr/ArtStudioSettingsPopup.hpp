@@ -318,7 +318,13 @@ protected:
         );
 
         m_freePlacementToggler =
-            CCMenuItemToggler::createWithStandardSprites(0.65f);
+            CCMenuItemToggler::createWithStandardSprites(
+                this,
+                menu_selector(
+                    ArtStudioSettingsPopup::onFreePlacementToggled
+                ),
+                0.65f
+            );
 
         if (!m_freePlacementToggler) {
             return false;
@@ -326,13 +332,6 @@ protected:
 
         m_freePlacementToggler->toggle(
             g_brushFreePlacement
-        );
-
-        m_freePlacementToggler->setTarget(
-            this,
-            menu_selector(
-                ArtStudioSettingsPopup::onFreePlacementToggled
-            )
         );
 
         freePlacementMenu->addChild(
