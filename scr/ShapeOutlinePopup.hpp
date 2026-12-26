@@ -12,6 +12,7 @@ class ShapeOutlinePopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_toggleLabel = nullptr;
     CCLabelBMFont* m_typeLabel = nullptr;
+    CCLabelBMFont* m_pathLabel = nullptr;
     CCLabelBMFont* m_setLabel = nullptr;
     CCLabelBMFont* m_sizeLabel = nullptr;
     CCLabelBMFont* m_spacingLabel = nullptr;
@@ -69,6 +70,14 @@ protected:
                 g_shapeOutlineSettings.polygonMode
                     ? "TYPE: POLYGON"
                     : "TYPE: BRUSH SET"
+            );
+        }
+
+        if (m_pathLabel) {
+            m_pathLabel->setString(
+                g_shapeOutlineSettings.followPolygonContours
+                    ? "PATH: POLYGON CONTOURS"
+                    : "PATH: SHAPE CONTOUR"
             );
         }
 
@@ -162,7 +171,7 @@ protected:
     }
 
     bool init() {
-        if (!Popup::init(330.f, 320.f)) {
+        if (!Popup::init(330.f, 380.f)) {
             return false;
         }
 
@@ -171,7 +180,7 @@ protected:
         loadShapeOutlineSettings();
         loadShapeOutlineMode();
 
-        addButton("TOGGLE", 165.f, 285.f, [this]() {
+        addButton("TOGGLE", 165.f, 345.f, [this]() {
             g_shapeOutlineSettings.enabled =
                 !g_shapeOutlineSettings.enabled;
 
@@ -184,10 +193,10 @@ protected:
         );
 
         m_toggleLabel->setScale(0.28f);
-        m_toggleLabel->setPosition({165.f, 265.f});
+        m_toggleLabel->setPosition({165.f, 325.f});
         m_mainLayer->addChild(m_toggleLabel);
 
-        addButton("CHANGE TYPE", 165.f, 225.f, [this]() {
+        addButton("CHANGE TYPE", 165.f, 285.f, [this]() {
             g_shapeOutlineSettings.polygonMode =
                 !g_shapeOutlineSettings.polygonMode;
 
@@ -200,8 +209,24 @@ protected:
         );
 
         m_typeLabel->setScale(0.27f);
-        m_typeLabel->setPosition({165.f, 205.f});
+        m_typeLabel->setPosition({165.f, 265.f});
         m_mainLayer->addChild(m_typeLabel);
+
+        addButton("OUTLINE PATH", 165.f, 225.f, [this]() {
+            g_shapeOutlineSettings.followPolygonContours =
+                !g_shapeOutlineSettings.followPolygonContours;
+
+            updateLabels();
+        });
+
+        m_pathLabel = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
+
+        m_pathLabel->setScale(0.25f);
+        m_pathLabel->setPosition({165.f, 205.f});
+        m_mainLayer->addChild(m_pathLabel);
 
         addButton("PREV", 65.f, 165.f, [this]() {
             changeSet(-1);
