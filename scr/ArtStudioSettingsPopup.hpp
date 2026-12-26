@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <Geode/Geode.hpp>
@@ -9,6 +10,8 @@
 #include "PolygonSettings.hpp"
 
 using namespace geode::prelude;
+
+extern bool g_brushFreePlacement;
 
 class ArtStudioSettingsPopup : public geode::Popup {
 protected:
@@ -186,6 +189,11 @@ protected:
 
         setTitle("ALLIUM PLUS SETTINGS");
 
+        g_brushFreePlacement = Mod::get()->getSavedValue<bool>(
+            "brush-free-placement",
+            false
+        );
+
         g_geometryBrushWidth = std::clamp(
             Mod::get()->getSavedValue<float>(
                 "brush-geometry-width",
@@ -280,6 +288,44 @@ protected:
                 );
             }
         );
+
+        // FREE PLACEMENT CHECKBOX
+
+        auto freePlacementLabel = CCLabelBMFont::create(
+            "",
+            "bigFont.fnt"
+        );
+
+        freePlacementLabel->setScale(0.27f);
+
+        auto updateFreePlacementLabel = [freePlacementLabel]() {
+            freePlacementLabel->setString(
+                g_brushFreePlacement
+                    ? "[X] FREE PLACEMENT"
+                    : "[ ] FREE PLACEMENT"
+            );
+        };
+
+        auto freePlacementMenu = CCMenu::create();
+        freePlacementMenu->setPosition({200.f, 255.f});
+
+        auto freePlacementItem = CCMenuItemExt::createSpriteExtra(
+            freePlacementLabel,
+            [updateFreePlacementLabel](CCMenuItemSpriteExtra*) {
+                g_brushFreePlacement = !g_brushFreePlacement;
+
+                Mod::get()->setSavedValue<bool>(
+                    "brush-free-placement",
+                    g_brushFreePlacement
+                );
+
+                updateFreePlacementLabel();
+            }
+        );
+
+        freePlacementMenu->addChild(freePlacementItem);
+        m_content->addChild(freePlacementMenu, 5);
+        updateFreePlacementLabel();
 
         // POLYGON GENERATION
 
