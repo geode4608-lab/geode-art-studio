@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <utility>
 #include <vector>
 
 using namespace geode::prelude;
@@ -844,6 +845,171 @@ bool generateGeometry(
     return true;
 }
 
+// ------------------------------------------------------------
+// Получение исходного контура Shape Editor.
+// Этот контур не зависит от Random Anchors и Triangle Padding.
+// ------------------------------------------------------------
+
+ShapePoint outlineMidpoint(
+    ShapePoint const& a,
+    ShapePoint const& b
+) {
+    return {
+        (a.x + b.x) * 0.5,
+        (a.y + b.y) * 0.5
+    };
+}
+
+ShapePoint outlineQuadraticBezier(
+    ShapePoint const& start,
+    ShapePoint const& control,
+    ShapePoint const& end,
+    double t
+) {
+    double inverse = 1.0 - t;
+
+    double a = inverse * inverse;
+    double b = 2.0 * inverse * t;
+    double c = t * t;
+
+    return {
+        a * start.x + b * control.x + c * end.x,
+        a * start.y + b * control.y + c * end.y
+    };
+}
+
+std::vector<ShapePoint> buildSourceContour(
+    ShapePolygon const& polygon
+) {
+    if (
+        !polygon.closed ||
+        polygon.vertices.size() < 3
+    ) {
+        return {};
+    }
+
+    bool hasCurves = false;
+
+    if (polygon.edgeControls.size() >= polygon.vertices.size()) {
+        for (size_t i = 0; i < polygon.vertices.size(); ++i) {
+            auto const& a = polygon.vertices[i];
+            auto const& b = polygon.vertices[(i + 1) % polygon.vertices.size()];
+            auto const& control = polygon.edgeControls[i];
+
+            auto expected = outlineMidpoint(a, b);
+
+            double dx = control.x - expected.x;
+            double dy = control.y - expected.y;
+
+            if (dx * dx + dy * dy > 0.00000001) {
+                hasCurves = true;
+                break;
+            }
+        }
+    }
+
+    if (!hasCurves) {
+        return polygon.vertices;
+    }
+
+    constexpr int CURVE_SEGMENTS = 12;
+
+    std::vector<ShapePoint> contour;
+
+    contour.reserve(
+        polygon.vertices.size() * CURVE_SEGMENTS + 1
+    );
+
+    contour.push_back(polygon.vertices.front());
+
+    for (size_t i = 0; i < polygon.vertices.size(); ++i) {
+        size_t next = (i + 1) % polygon.vertices.size();
+
+        auto const& start = polygon.vertices[i];
+        auto const& end = polygon.vertices[next];
+
+        ShapePoint control = outlineMidpoint(
+            start,
+            end
+        );
+
+        if (i < polygon.edgeControls.size()) {
+            control = polygon.edgeControls[i];
+        }
+
+        for (
+            int step = 1;
+            step <= CURVE_SEGMENTS;
+            ++step
+        ) {
+            double t =
+                static_cast<double>(step) /
+                static_cast<double>(CURVE_SEGMENTS);
+
+            contour.push_back(
+                outlineQuadraticBezier(
+                    start,
+                    control,
+                    end,
+                    t
+                )
+            );
+        }
+    }
+
+    return contour;
+}
+
+std::vector<std::vector<ShapePoint>> buildCurrentSourceContours() {
+    std::vector<std::vector<ShapePoint>> contours;
+
+    auto const& drawings = shapeEditorGetFillDrawings();
+
+    if (!drawings.empty()) {
+        for (auto const& drawing : drawings) {
+            auto contour = buildSourceContour(drawing);
+
+            if (contour.size() >= 3) {
+                contours.push_back(std::move(contour));
+            }
+        }
+
+        return contours;
+    }
+
+    auto contour = buildSourceContour(g_shapePolygon);
+
+    if (contour.size() >= 3) {
+        contours.push_back(std::move(contour));
+    }
+
+    return contours;
+}
+
+// ------------------------------------------------------------
+// Отдельные контуры всех готовых треугольников.
+// В отличие от внешнего контура, здесь сохраняются и общие
+// внутренние рёбра между соседними треугольниками.
+// ------------------------------------------------------------
+
+std::vector<std::vector<ShapePoint>> buildTriangleContours(
+    std::vector<ShapeTriangle> const& triangles
+) {
+    std::vector<std::vector<ShapePoint>> contours;
+
+    contours.reserve(triangles.size());
+
+    for (auto const& triangle : triangles) {
+        contours.push_back({
+            triangle.points[0],
+            triangle.points[1],
+            triangle.points[2]
+        });
+    }
+
+    return contours;
+}
+
 bool generateFromTriangles(
     std::vector<ShapeTriangle> const& triangles
 ) {
@@ -882,12 +1048,23 @@ void loadShapeOutlineMode() {
             "shape-outline-polygon-mode",
             false
         );
+
+    g_shapeOutlineSettings.followPolygonContours =
+        Mod::get()->getSavedValue<bool>(
+            "shape-outline-follow-polygon-contours",
+            false
+        );
 }
 
 void saveShapeOutlineMode() {
     Mod::get()->setSavedValue(
         "shape-outline-polygon-mode",
         g_shapeOutlineSettings.polygonMode
+    );
+
+    Mod::get()->setSavedValue(
+        "shape-outline-follow-polygon-contours",
+        g_shapeOutlineSettings.followPolygonContours
     );
 }
 
@@ -904,11 +1081,31 @@ bool shapeOutlineGenerateConfiguredFromTriangles(
         return true;
     }
 
-    if (!g_shapeOutlineSettings.polygonMode) {
-        return shapeOutlineGenerateFromTriangles(triangles);
+    if (g_shapeOutlineSettings.followPolygonContours) {
+        auto triangleContours = buildTriangleContours(triangles);
+
+        if (!g_shapeOutlineSettings.polygonMode) {
+            return shapeOutlineGenerateFromContours(triangleContours);
+        }
+
+        return generateFromContours(triangleContours);
     }
 
-    return generateFromTriangles(triangles);
+    auto contours = buildCurrentSourceContours();
+
+    if (contours.empty()) {
+        log::warn(
+            "Polygon Outline: original Shape Editor contour is unavailable"
+        );
+
+        return false;
+    }
+
+    if (!g_shapeOutlineSettings.polygonMode) {
+        return shapeOutlineGenerateFromContours(contours);
+    }
+
+    return generateFromContours(contours);
 }
 
 bool shapeOutlineGenerateConfiguredFromContours(
@@ -934,7 +1131,31 @@ bool shapeOutlineGenerateConfiguredFromPolygon(
         return false;
     }
 
-    return shapeOutlineGenerateConfiguredFromContours({
-        polygon
-    });
+    loadShapeOutlineMode();
+
+    if (!g_shapeOutlineSettings.enabled) {
+        return true;
+    }
+
+    if (g_shapeOutlineSettings.followPolygonContours) {
+        auto triangles = shape_editor::triangulate(polygon);
+
+        if (triangles.empty()) {
+            return false;
+        }
+
+        auto triangleContours = buildTriangleContours(triangles);
+
+        if (!g_shapeOutlineSettings.polygonMode) {
+            return shapeOutlineGenerateFromContours(triangleContours);
+        }
+
+        return generateFromContours(triangleContours);
+    }
+
+    if (!g_shapeOutlineSettings.polygonMode) {
+        return shapeOutlineGenerateFromContours({polygon});
+    }
+
+    return generateFromContours({polygon});
 }
