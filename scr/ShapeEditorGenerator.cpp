@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <random>
+#include <utility>
 #include <vector>
 
 using namespace geode::prelude;
@@ -23,6 +24,7 @@ double distanceSquared(
 ) {
     double dx = a.x - b.x;
     double dy = a.y - b.y;
+
     return dx * dx + dy * dy;
 }
 
@@ -66,11 +68,16 @@ std::vector<ShapePoint> simplifyOpen(
     double toleranceSquared = tolerance * tolerance;
 
     std::vector<bool> keep(points.size(), false);
+
     keep.front() = true;
     keep.back() = true;
 
     std::vector<std::pair<std::size_t, std::size_t>> stack;
-    stack.push_back({0, points.size() - 1});
+
+    stack.push_back({
+        0,
+        points.size() - 1
+    });
 
     while (!stack.empty()) {
         auto range = stack.back();
@@ -86,7 +93,11 @@ std::vector<ShapePoint> simplifyOpen(
         double maximumDistance = toleranceSquared;
         std::size_t maximumIndex = last;
 
-        for (std::size_t i = first + 1; i < last; ++i) {
+        for (
+            std::size_t i = first + 1;
+            i < last;
+            ++i
+        ) {
             double distance = pointSegmentDistanceSquared(
                 points[i],
                 points[first],
@@ -105,11 +116,19 @@ std::vector<ShapePoint> simplifyOpen(
 
         keep[maximumIndex] = true;
 
-        stack.push_back({first, maximumIndex});
-        stack.push_back({maximumIndex, last});
+        stack.push_back({
+            first,
+            maximumIndex
+        });
+
+        stack.push_back({
+            maximumIndex,
+            last
+        });
     }
 
     std::vector<ShapePoint> result;
+
     result.reserve(points.size());
 
     for (std::size_t i = 0; i < points.size(); ++i) {
@@ -131,6 +150,7 @@ std::vector<ShapePoint> simplifyClosed(
 
     std::size_t first = 0;
     std::size_t opposite = 1;
+
     double maximumDistance = 0.0;
 
     for (std::size_t i = 1; i < points.size(); ++i) {
@@ -203,7 +223,9 @@ std::vector<ShapePoint> simplifyClosed(
             i + 1 < simplifiedSecond.size();
             ++i
         ) {
-            result.push_back(simplifiedSecond[i]);
+            result.push_back(
+                simplifiedSecond[i]
+            );
         }
     }
 
@@ -277,7 +299,10 @@ bool hasOnlyStraightEdges(
 std::vector<ShapePoint> buildOutlineForPolygon(
     ShapePolygon const& polygon
 ) {
-    if (!polygon.closed || polygon.vertices.size() < 3) {
+    if (
+        !polygon.closed ||
+        polygon.vertices.size() < 3
+    ) {
         return {};
     }
 
@@ -295,29 +320,43 @@ std::vector<ShapePoint> buildOutlineForPolygon(
     }
 
     std::vector<ShapePoint> outline;
+
     auto const& vertices = polygon.vertices;
 
     outline.push_back(vertices.front());
 
     for (std::size_t i = 0; i < vertices.size(); ++i) {
-        std::size_t next = (i + 1) % vertices.size();
+        std::size_t next =
+            (i + 1) % vertices.size();
 
         auto const& start = vertices[i];
         auto const& end = vertices[next];
 
-        ShapePoint control = midpoint(start, end);
+        ShapePoint control = midpoint(
+            start,
+            end
+        );
 
         if (i < polygon.edgeControls.size()) {
             control = polygon.edgeControls[i];
         }
 
-        for (int step = 1; step <= CURVE_SEGMENTS; ++step) {
+        for (
+            int step = 1;
+            step <= CURVE_SEGMENTS;
+            ++step
+        ) {
             double t =
                 static_cast<double>(step) /
                 static_cast<double>(CURVE_SEGMENTS);
 
             outline.push_back(
-                quadraticBezier(start, control, end, t)
+                quadraticBezier(
+                    start,
+                    control,
+                    end,
+                    t
+                )
             );
         }
     }
@@ -327,6 +366,7 @@ std::vector<ShapePoint> buildOutlineForPolygon(
 
 std::vector<ShapePoint> buildOptimizedCurrentOutline() {
     ShapePolygon current = g_shapePolygon;
+
     return buildOutlineForPolygon(current);
 }
 
@@ -345,14 +385,197 @@ std::vector<ShapeTriangle> triangulatePolygon(
 }
 
 // ============================================================
-// TRIANGLE PADDING + RANDOM ANCHORS
+// EXTRA ANCHOR POINT GENERATION
 // ============================================================
+
+double triangleArea(
+    ShapeTriangle const& triangle
+) {
+    auto const& a = triangle.points[0];
+    auto const& b = triangle.points[1];
+    auto const& c = triangle.points[2];
+
+    double area = std::abs(
+        (b.x - a.x) * (c.y - a.y) -
+        (b.y - a.y) * (c.x - a.x)
+    ) * 0.5;
+
+    return area;
+}
+
+// Выбирает точку внутри треугольника.
+// Часть точек располагается ближе к краям,
+// остальные — ближе к центральной области.
+ShapePoint createAnchorPoint(
+    ShapeTriangle const& triangle,
+    std::mt19937& randomEngine
+) {
+    auto const& a = triangle.points[0];
+    auto const& b = triangle.points[1];
+    auto const& c = triangle.points[2];
+
+    std::uniform_real_distribution<double> unit(
+        0.0,
+        1.0
+    );
+
+    std::uniform_int_distribution<int> anchorMode(
+        0,
+        1
+    );
+
+    double wa = 0.0;
+    double wb = 0.0;
+    double wc = 0.0;
+
+    if (anchorMode(randomEngine) == 0) {
+        // Edge-biased anchor.
+        // Один вес небольшой, поэтому точка
+        // располагается ближе к одной из сторон.
+
+        std::uniform_int_distribution<int> smallWeightIndex(
+            0,
+            2
+        );
+
+        int smallIndex = smallWeightIndex(
+            randomEngine
+        );
+
+        double smallWeight =
+            0.025 + unit(randomEngine) * 0.14;
+
+        double remaining = 1.0 - smallWeight;
+        double split = 0.3 + unit(randomEngine) * 0.4;
+
+        if (smallIndex == 0) {
+            wa = smallWeight;
+            wb = remaining * split;
+            wc = remaining - wb;
+        }
+        else if (smallIndex == 1) {
+            wb = smallWeight;
+            wa = remaining * split;
+            wc = remaining - wa;
+        }
+        else {
+            wc = smallWeight;
+            wa = remaining * split;
+            wb = remaining - wa;
+        }
+    }
+    else {
+        // Center-biased anchor.
+        wa = 0.2 + unit(randomEngine) * 0.25;
+        wb = 0.2 + unit(randomEngine) * 0.25;
+        wc = 1.0 - wa - wb;
+    }
+
+    return {
+        a.x * wa + b.x * wb + c.x * wc,
+        a.y * wa + b.y * wb + c.y * wc
+    };
+}
+
+// Вставляет одну дополнительную анкерную точку
+// в случайный треугольник всей фигуры.
+// Исходные треугольники не дробятся автоматически:
+// выбирается только область, куда попала новая точка.
+bool insertExtraAnchor(
+    std::vector<ShapeTriangle>& triangles,
+    std::mt19937& randomEngine
+) {
+    if (triangles.empty()) {
+        return false;
+    }
+
+    std::vector<double> areas;
+
+    areas.reserve(triangles.size());
+
+    double totalArea = 0.0;
+
+    for (auto const& triangle : triangles) {
+        double area = triangleArea(triangle);
+
+        areas.push_back(area);
+        totalArea += area;
+    }
+
+    if (totalArea <= 0.000001) {
+        return false;
+    }
+
+    std::uniform_real_distribution<double> areaDistribution(
+        0.0,
+        totalArea
+    );
+
+    double selectedArea = areaDistribution(
+        randomEngine
+    );
+
+    std::size_t selectedIndex = 0;
+    double accumulatedArea = 0.0;
+
+    for (std::size_t i = 0; i < areas.size(); ++i) {
+        accumulatedArea += areas[i];
+
+        if (selectedArea <= accumulatedArea) {
+            selectedIndex = i;
+            break;
+        }
+    }
+
+    if (selectedIndex >= triangles.size()) {
+        selectedIndex = triangles.size() - 1;
+    }
+
+    ShapeTriangle original = triangles[selectedIndex];
+
+    if (triangleArea(original) <= 0.000001) {
+        return false;
+    }
+
+    ShapePoint anchor = createAnchorPoint(
+        original,
+        randomEngine
+    );
+
+    auto const& a = original.points[0];
+    auto const& b = original.points[1];
+    auto const& c = original.points[2];
+
+    ShapeTriangle first{{
+        a,
+        b,
+        anchor
+    }};
+
+    ShapeTriangle second{{
+        b,
+        c,
+        anchor
+    }};
+
+    ShapeTriangle third{{
+        c,
+        a,
+        anchor
+    }};
+
+    triangles[selectedIndex] = first;
+
+    triangles.push_back(second);
+    triangles.push_back(third);
+
+    return true;
+}
 
 std::vector<ShapeTriangle> applyPolygonGenerationSettings(
     std::vector<ShapeTriangle> const& source
 ) {
-    std::vector<ShapeTriangle> result;
-    result.reserve(source.size() * 2);
+    std::vector<ShapeTriangle> result = source;
 
     float padding = std::clamp(
         g_polygonGenerationSettings.trianglePadding,
@@ -366,11 +589,18 @@ std::vector<ShapeTriangle> applyPolygonGenerationSettings(
         100.f
     );
 
-    std::mt19937 randomEngine(std::random_device{}());
+    int extraAnchorPoints = static_cast<int>(
+        std::round(
+            std::clamp(
+                g_polygonGenerationSettings.extraAnchorPoints,
+                0.f,
+                100.f
+            )
+        )
+    );
 
-    std::uniform_real_distribution<double> unitDistribution(
-        0.0,
-        1.0
+    std::mt19937 randomEngine(
+        std::random_device{}()
     );
 
     std::uniform_real_distribution<float> chanceDistribution(
@@ -378,48 +608,37 @@ std::vector<ShapeTriangle> applyPolygonGenerationSettings(
         100.f
     );
 
-    for (auto const& triangle : source) {
-        auto const& a = triangle.points[0];
-        auto const& b = triangle.points[1];
-        auto const& c = triangle.points[2];
-
-        bool addAnchor =
-            randomChance > 0.f &&
-            chanceDistribution(randomEngine) < randomChance;
-
-        if (addAnchor) {
-            double u = unitDistribution(randomEngine);
-            double v = unitDistribution(randomEngine);
-
-            if (u + v > 1.0) {
-                u = 1.0 - u;
-                v = 1.0 - v;
-            }
-
-            ShapePoint anchor{
-                a.x + u * (b.x - a.x) + v * (c.x - a.x),
-                a.y + u * (b.y - a.y) + v * (c.y - a.y)
-            };
-
-            result.push_back({{a, b, anchor}});
-            result.push_back({{b, c, anchor}});
-            result.push_back({{c, a, anchor}});
+    // Дополнительные точки распределяются по всей фигуре.
+    // Random Anchors задаёт вероятность появления каждой точки.
+    for (int i = 0; i < extraAnchorPoints; ++i) {
+        if (
+            randomChance <= 0.f ||
+            chanceDistribution(randomEngine) >= randomChance
+        ) {
+            continue;
         }
-        else {
-            result.push_back(triangle);
-        }
+
+        insertExtraAnchor(
+            result,
+            randomEngine
+        );
     }
 
+    // Triangle Padding.
     if (padding > 0.f) {
         for (auto& triangle : result) {
             ShapePoint center{
-                (triangle.points[0].x +
-                 triangle.points[1].x +
-                 triangle.points[2].x) / 3.0,
+                (
+                    triangle.points[0].x +
+                    triangle.points[1].x +
+                    triangle.points[2].x
+                ) / 3.0,
 
-                (triangle.points[0].y +
-                 triangle.points[1].y +
-                 triangle.points[2].y) / 3.0
+                (
+                    triangle.points[0].y +
+                    triangle.points[1].y +
+                    triangle.points[2].y
+                ) / 3.0
             };
 
             for (auto& point : triangle.points) {
@@ -434,8 +653,11 @@ std::vector<ShapeTriangle> applyPolygonGenerationSettings(
                     continue;
                 }
 
-                point.x += dx / length * padding;
-                point.y += dy / length * padding;
+                point.x +=
+                    dx / length * padding;
+
+                point.y +=
+                    dy / length * padding;
             }
         }
     }
@@ -454,22 +676,29 @@ bool shapeEditorGenerateTriangles() {
 
     std::vector<ShapeTriangle> allTriangles;
 
-    auto const& fillDrawings = shapeEditorGetFillDrawings();
+    auto const& fillDrawings =
+        shapeEditorGetFillDrawings();
 
     if (!fillDrawings.empty()) {
         std::size_t successfulDrawings = 0;
 
         for (auto const& drawing : fillDrawings) {
-            if (!drawing.closed || drawing.vertices.size() < 3) {
+            if (
+                !drawing.closed ||
+                drawing.vertices.size() < 3
+            ) {
                 continue;
             }
 
-            auto triangles = triangulatePolygon(drawing);
+            auto triangles = triangulatePolygon(
+                drawing
+            );
 
             if (triangles.empty()) {
                 log::warn(
                     "Fill drawing could not be triangulated"
                 );
+
                 continue;
             }
 
@@ -512,7 +741,9 @@ bool shapeEditorGenerateTriangles() {
         return false;
     }
 
-    allTriangles = applyPolygonGenerationSettings(allTriangles);
+    allTriangles = applyPolygonGenerationSettings(
+        allTriangles
+    );
 
     if (allTriangles.empty()) {
         return false;
