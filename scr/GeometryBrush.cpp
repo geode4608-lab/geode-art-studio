@@ -129,6 +129,36 @@ namespace geometry_brush {
             return result;
         }
 
+        // Получаем свободный ID для новой группы.
+        int getNextLinkedGroupID(LevelEditorLayer* layer) {
+            int maximumID = 0;
+
+            if (!layer || !layer->m_objectLayer) {
+                return 1;
+            }
+
+            auto children = layer->m_objectLayer->getChildren();
+
+            if (!children) {
+                return 1;
+            }
+
+            for (int i = 0; i < children->count(); i++) {
+                auto object = static_cast<GameObject*>(
+                    children->objectAtIndex(i)
+                );
+
+                if (!object) continue;
+
+                maximumID = std::max(
+                    maximumID,
+                    object->m_linkedGroup
+                );
+            }
+
+            return maximumID + 1;
+        }
+
         GameObject* createDecorativeObject(
             LevelEditorLayer* layer,
             int objectID,
@@ -152,7 +182,6 @@ namespace geometry_brush {
         }
 
         // Создаёт прямоугольник строго вдоль направления start -> end.
-        // Угол больше не зависит от боковых сторон или соединений.
         void createRectangle(
             LevelEditorLayer* layer,
             cocos2d::CCPoint const& start,
@@ -172,8 +201,6 @@ namespace geometry_brush {
                 direction.x
             );
 
-            // У объекта 211 длинная ось ориентирована по локальной Y.
-            // Поэтому для горизонтальной линии нужен поворот 90 градусов.
             float rotation = 90.f - directionAngle * 180.f / PI;
 
             auto center = (start + end) / 2.f;
@@ -186,7 +213,6 @@ namespace geometry_brush {
 
             if (!object) return;
 
-            // X — ширина полосы, Y — длина сегмента.
             object->updateCustomScaleX(
                 width / SQUARE_BASE_SIZE
             );
@@ -329,7 +355,6 @@ namespace geometry_brush {
                     dot(previous, next)
                 );
 
-                // Незначительные отклонения не требуют отдельного круга.
                 if (std::abs(turn) > PI / 36.f) {
                     createCircle(
                         layer,
@@ -343,14 +368,19 @@ namespace geometry_brush {
 
         if (created.empty()) return;
 
+        // Все объекты одного мазка получают общий Link ID.
+        int linkedGroupID = getNextLinkedGroupID(layer);
+
         auto objects = CCArray::create();
 
         for (auto object : created) {
-            if (object) {
-                objects->addObject(object);
-            }
+            if (!object) continue;
+
+            object->m_linkedGroup = linkedGroupID;
+            objects->addObject(object);
         }
 
+        // Один мазок — одна операция Undo.
         if (objects->count() > 0) {
             layer->m_undoObjects->addObject(
                 UndoObject::createWithArray(
