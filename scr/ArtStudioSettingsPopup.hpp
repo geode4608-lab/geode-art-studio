@@ -17,6 +17,16 @@ class ArtStudioSettingsPopup : public geode::Popup {
 protected:
     CCScrollView* m_scroll = nullptr;
     CCNode* m_content = nullptr;
+    CCMenuItemToggler* m_freePlacementToggler = nullptr;
+
+    void onFreePlacementToggled(CCObject*) {
+        g_brushFreePlacement = !g_brushFreePlacement;
+
+        Mod::get()->setSavedValue<bool>(
+            "brush-free-placement",
+            g_brushFreePlacement
+        );
+    }
 
     void addSmallButton(
         const char* text,
@@ -289,43 +299,50 @@ protected:
             }
         );
 
-        // FREE PLACEMENT CHECKBOX
+        // FREE PLACEMENT
 
         auto freePlacementLabel = CCLabelBMFont::create(
-            "",
+            "Free Placement",
             "bigFont.fnt"
         );
 
         freePlacementLabel->setScale(0.27f);
-
-        auto updateFreePlacementLabel = [freePlacementLabel]() {
-            freePlacementLabel->setString(
-                g_brushFreePlacement
-                    ? "[X] FREE PLACEMENT"
-                    : "[ ] FREE PLACEMENT"
-            );
-        };
+        freePlacementLabel->setAnchorPoint({0.f, 0.5f});
+        freePlacementLabel->setPosition({230.f, 255.f});
+        m_content->addChild(freePlacementLabel, 5);
 
         auto freePlacementMenu = CCMenu::create();
-        freePlacementMenu->setPosition({200.f, 255.f});
-
-        auto freePlacementItem = CCMenuItemExt::createSpriteExtra(
-            freePlacementLabel,
-            [updateFreePlacementLabel](CCMenuItemSpriteExtra*) {
-                g_brushFreePlacement = !g_brushFreePlacement;
-
-                Mod::get()->setSavedValue<bool>(
-                    "brush-free-placement",
-                    g_brushFreePlacement
-                );
-
-                updateFreePlacementLabel();
-            }
+        freePlacementMenu->setPosition({185.f, 255.f});
+        freePlacementMenu->setTouchPriority(
+            kCCMenuHandlerPriority - 1
         );
 
-        freePlacementMenu->addChild(freePlacementItem);
-        m_content->addChild(freePlacementMenu, 5);
-        updateFreePlacementLabel();
+        m_freePlacementToggler =
+            CCMenuItemToggler::createWithStandardSprites(0.65f);
+
+        if (!m_freePlacementToggler) {
+            return false;
+        }
+
+        m_freePlacementToggler->toggle(
+            g_brushFreePlacement
+        );
+
+        m_freePlacementToggler->setTarget(
+            this,
+            menu_selector(
+                ArtStudioSettingsPopup::onFreePlacementToggled
+            )
+        );
+
+        freePlacementMenu->addChild(
+            m_freePlacementToggler
+        );
+
+        m_content->addChild(
+            freePlacementMenu,
+            6
+        );
 
         // POLYGON GENERATION
 
