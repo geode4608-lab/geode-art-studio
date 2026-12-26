@@ -1,646 +1,683 @@
 
+#include "ShapeBrushGenerator.hpp"
+#include "ArtStudioCore.hpp"
 #include "ShapeEditorCore.hpp"
-#include "ShapeOutlineGenerator.hpp"
-#include "PolygonSettings.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
+#include <map>
 #include <random>
+#include <sstream>
+#include <string>
 #include <vector>
 
 using namespace geode::prelude;
 
+ShapeBrushSettings g_shapeBrushSettings;
+std::vector<int> g_shapeBrushSelectedSets;
+
 namespace {
 
-constexpr double SIMPLIFY_TOLERANCE = 1.25;
-constexpr double MIDPOINT_EPSILON = 0.0001;
-constexpr int CURVE_SEGMENTS = 12;
+constexpr double PI = 3.14159265358979323846;
+constexpr size_t MAX_PLACEMENTS = 2500;
 
-double distanceSquared(
-    ShapePoint const& a,
-    ShapePoint const& b
+struct StoredBrushSet {
+    std::vector<std::string> objects;
+    std::vector<BrushBounds> bounds;
+    std::vector<int> links;
+    std::vector<std::vector<size_t>> groups;
+};
+
+struct Placement {
+    cocos2d::CCPoint position;
+    float angle = 0.f;
+    float normalX = 0.f;
+    float normalY = 0.f;
+    bool alignToEdge = false;
+};
+
+std::mt19937 s_random{std::random_device{}()};
+
+std::string changeObjectValues(
+    std::string const& source,
+    cocos2d::CCPoint position,
+    float angle,
+    float scale
 ) {
-    double dx = a.x - b.x;
-    double dy = a.y - b.y;
-    return dx * dx + dy * dy;
-}
+    std::vector<std::string> parts;
+    std::stringstream stream(source);
+    std::string part;
 
-double pointSegmentDistanceSquared(
-    ShapePoint const& point,
-    ShapePoint const& start,
-    ShapePoint const& end
-) {
-    double dx = end.x - start.x;
-    double dy = end.y - start.y;
-
-    double lengthSquared = dx * dx + dy * dy;
-
-    if (lengthSquared <= 1e-12) {
-        return distanceSquared(point, start);
+    while (std::getline(stream, part, ',')) {
+        parts.push_back(part);
     }
 
-    double t =
-        ((point.x - start.x) * dx +
-         (point.y - start.y) * dy) /
-        lengthSquared;
+    bool hasRotation = false;
+    bool hasScale = false;
 
-    t = std::clamp(t, 0.0, 1.0);
-
-    ShapePoint projection{
-        start.x + dx * t,
-        start.y + dy * t
-    };
-
-    return distanceSquared(point, projection);
-}
-
-std::vector<ShapePoint> simplifyOpen(
-    std::vector<ShapePoint> const& points,
-    double tolerance
-) {
-    if (points.size() <= 2) {
-        return points;
-    }
-
-    double toleranceSquared = tolerance * tolerance;
-
-    std::vector<bool> keep(points.size(), false);
-    keep.front() = true;
-    keep.back() = true;
-
-    std::vector<std::pair<std::size_t, std::size_t>> stack;
-    stack.push_back({0, points.size() - 1});
-
-    while (!stack.empty()) {
-        auto range = stack.back();
-        stack.pop_back();
-
-        std::size_t first = range.first;
-        std::size_t last = range.second;
-
-        if (last <= first + 1) {
-            continue;
-        }
-
-        double maximumDistance = toleranceSquared;
-        std::size_t maximumIndex = last;
-
-        for (std::size_t i = first + 1; i < last; ++i) {
-            double distance = pointSegmentDistanceSquared(
-                points[i],
-                points[first],
-                points[last]
-            );
-
-            if (distance > maximumDistance) {
-                maximumDistance = distance;
-                maximumIndex = i;
+    for (size_t i = 0; i + 1 < parts.size(); i += 2) {
+        try {
+            if (parts[i] == "2") {
+                parts[i + 1] = fmt::format("{:.3f}", position.x);
+            }
+            else if (parts[i] == "3") {
+                parts[i + 1] = fmt::format("{:.3f}", position.y);
+            }
+            else if (parts[i] == "6") {
+                hasRotation = true;
+                float old = std::stof(parts[i + 1]);
+                parts[i + 1] = fmt::format("{:.3f}", old + angle);
+            }
+            else if (parts[i] == "32") {
+                hasScale = true;
+                float old = std::stof(parts[i + 1]);
+                parts[i + 1] = fmt::format("{:.4f}", old * scale);
             }
         }
-
-        if (maximumIndex == last) {
-            continue;
+        catch (...) {
         }
-
-        keep[maximumIndex] = true;
-
-        stack.push_back({first, maximumIndex});
-        stack.push_back({maximumIndex, last});
     }
 
-    std::vector<ShapePoint> result;
-    result.reserve(points.size());
+    std::string result;
 
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        if (keep[i]) {
-            result.push_back(points[i]);
-        }
+    for (size_t i = 0; i < parts.size(); i++) {
+        if (i) result += ",";
+        result += parts[i];
+    }
+
+    if (!hasRotation && std::abs(angle) > 0.001f) {
+        result += fmt::format(",6,{:.3f}", angle);
+    }
+
+    if (!hasScale && std::abs(scale - 1.f) > 0.0001f) {
+        result += fmt::format(",32,{:.4f}", scale);
     }
 
     return result;
 }
 
-std::vector<ShapePoint> simplifyClosed(
-    std::vector<ShapePoint> const& points,
-    double tolerance
+bool pointInsidePolygon(
+    ShapePoint const& point,
+    std::vector<ShapePoint> const& polygon
 ) {
-    if (points.size() <= 3) {
-        return points;
+    bool inside = false;
+
+    if (polygon.size() < 3) return false;
+
+    size_t j = polygon.size() - 1;
+
+    for (size_t i = 0; i < polygon.size(); i++) {
+        auto const& a = polygon[i];
+        auto const& b = polygon[j];
+
+        bool crosses =
+            ((a.y > point.y) != (b.y > point.y)) &&
+            (point.x <
+                (b.x - a.x) * (point.y - a.y) /
+                ((b.y - a.y) == 0.0 ? 0.000001 : b.y - a.y) +
+                a.x);
+
+        if (crosses) inside = !inside;
+        j = i;
     }
 
-    std::size_t first = 0;
-    std::size_t opposite = 1;
-    double maximumDistance = 0.0;
-
-    for (std::size_t i = 1; i < points.size(); ++i) {
-        double distance = distanceSquared(
-            points[first],
-            points[i]
-        );
-
-        if (distance > maximumDistance) {
-            maximumDistance = distance;
-            opposite = i;
-        }
-    }
-
-    if (maximumDistance < 1e-8) {
-        return points;
-    }
-
-    std::vector<ShapePoint> firstChain;
-    std::vector<ShapePoint> secondChain;
-
-    for (
-        std::size_t i = first;
-        ;
-        i = (i + 1) % points.size()
-    ) {
-        firstChain.push_back(points[i]);
-
-        if (i == opposite) {
-            break;
-        }
-    }
-
-    for (
-        std::size_t i = opposite;
-        ;
-        i = (i + 1) % points.size()
-    ) {
-        secondChain.push_back(points[i]);
-
-        if (i == first) {
-            break;
-        }
-    }
-
-    auto simplifiedFirst = simplifyOpen(
-        firstChain,
-        tolerance
-    );
-
-    auto simplifiedSecond = simplifyOpen(
-        secondChain,
-        tolerance
-    );
-
-    std::vector<ShapePoint> result;
-
-    result.reserve(
-        simplifiedFirst.size() +
-        simplifiedSecond.size()
-    );
-
-    for (auto const& point : simplifiedFirst) {
-        result.push_back(point);
-    }
-
-    if (simplifiedSecond.size() > 2) {
-        for (
-            std::size_t i = 1;
-            i + 1 < simplifiedSecond.size();
-            ++i
-        ) {
-            result.push_back(simplifiedSecond[i]);
-        }
-    }
-
-    if (result.size() < 3) {
-        return points;
-    }
-
-    return result;
+    return inside;
 }
 
-ShapePoint midpoint(
-    ShapePoint const& a,
-    ShapePoint const& b
-) {
-    return {
-        (a.x + b.x) * 0.5,
-        (a.y + b.y) * 0.5
-    };
+std::vector<ShapePoint> getPolygon() {
+    return shapeEditorBuildOutline();
 }
 
-ShapePoint quadraticBezier(
-    ShapePoint const& start,
-    ShapePoint const& control,
-    ShapePoint const& end,
-    double t
-) {
-    double inverse = 1.0 - t;
+bool loadStoredSet(int index, StoredBrushSet& result) {
+    auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
+        "brush-set-names",
+        {}
+    );
 
-    double a = inverse * inverse;
-    double b = 2.0 * inverse * t;
-    double c = t * t;
-
-    return {
-        a * start.x + b * control.x + c * end.x,
-        a * start.y + b * control.y + c * end.y
-    };
-}
-
-bool hasOnlyStraightEdges(
-    ShapePolygon const& polygon
-) {
-    auto const& vertices = polygon.vertices;
-    auto const& controls = polygon.edgeControls;
-
-    if (
-        !polygon.closed ||
-        vertices.size() < 3 ||
-        controls.size() < vertices.size()
-    ) {
+    if (index < 0 || index >= static_cast<int>(names.size())) {
         return false;
     }
 
-    for (std::size_t i = 0; i < vertices.size(); ++i) {
-        auto const& a = vertices[i];
-        auto const& b = vertices[(i + 1) % vertices.size()];
-        auto const& control = controls[i];
-
-        ShapePoint expected = midpoint(a, b);
-
-        if (
-            distanceSquared(control, expected) >
-            MIDPOINT_EPSILON * MIDPOINT_EPSILON
-        ) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-std::vector<ShapePoint> buildOutlineForPolygon(
-    ShapePolygon const& polygon
-) {
-    if (!polygon.closed || polygon.vertices.size() < 3) {
-        return {};
-    }
-
-    if (hasOnlyStraightEdges(polygon)) {
-        auto simplified = simplifyClosed(
-            polygon.vertices,
-            SIMPLIFY_TOLERANCE
+    result.objects =
+        Mod::get()->getSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-data-{}", index),
+            {}
         );
 
-        if (simplified.size() >= 3) {
-            return simplified;
+    auto savedBounds =
+        Mod::get()->getSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-bounds-{}", index),
+            {}
+        );
+
+    auto savedLinks =
+        Mod::get()->getSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-links-{}", index),
+            {}
+        );
+
+    result.bounds.clear();
+    result.links.clear();
+    result.groups.clear();
+
+    for (auto const& saved : savedBounds) {
+        BrushBounds bounds;
+        std::stringstream stream(saved);
+        std::string part;
+        std::vector<float> values;
+
+        while (std::getline(stream, part, ',')) {
+            try {
+                values.push_back(std::stof(part));
+            }
+            catch (...) {
+                values.push_back(0.f);
+            }
         }
 
-        return polygon.vertices;
+        if (values.size() >= 4) {
+            bounds.width = std::max(1.f, values[0]);
+            bounds.height = std::max(1.f, values[1]);
+            bounds.offsetX = values[2];
+            bounds.offsetY = values[3];
+        }
+
+        if (values.size() >= 6) {
+            bounds.relativeX = values[4];
+            bounds.relativeY = values[5];
+        }
+
+        result.bounds.push_back(bounds);
     }
 
-    std::vector<ShapePoint> outline;
-    auto const& vertices = polygon.vertices;
+    for (auto const& saved : savedLinks) {
+        try {
+            result.links.push_back(std::stoi(saved));
+        }
+        catch (...) {
+            result.links.push_back(0);
+        }
+    }
 
-    outline.push_back(vertices.front());
+    while (result.bounds.size() < result.objects.size()) {
+        result.bounds.push_back(BrushBounds{});
+    }
 
-    for (std::size_t i = 0; i < vertices.size(); ++i) {
-        std::size_t next = (i + 1) % vertices.size();
+    while (result.links.size() < result.objects.size()) {
+        result.links.push_back(0);
+    }
 
-        auto const& start = vertices[i];
-        auto const& end = vertices[next];
+    std::map<int, size_t> linkedGroups;
 
-        ShapePoint control = midpoint(start, end);
+    for (size_t i = 0; i < result.objects.size(); i++) {
+        int link = result.links[i];
 
-        if (i < polygon.edgeControls.size()) {
-            control = polygon.edgeControls[i];
+        if (link <= 0) {
+            result.groups.push_back({i});
+            continue;
         }
 
-        for (int step = 1; step <= CURVE_SEGMENTS; ++step) {
-            double t =
-                static_cast<double>(step) /
-                static_cast<double>(CURVE_SEGMENTS);
+        auto found = linkedGroups.find(link);
 
-            outline.push_back(
-                quadraticBezier(start, control, end, t)
+        if (found == linkedGroups.end()) {
+            size_t groupIndex = result.groups.size();
+            result.groups.push_back({i});
+            linkedGroups[link] = groupIndex;
+        }
+        else {
+            result.groups[found->second].push_back(i);
+        }
+    }
+
+    return !result.objects.empty() && !result.groups.empty();
+}
+
+float nearestTangentAngle(
+    ShapePoint const& point,
+    std::vector<ShapePoint> const& polygon
+) {
+    double bestDistance = 1e100;
+    float bestAngle = 0.f;
+
+    for (size_t i = 0; i < polygon.size(); ++i) {
+        auto const& a = polygon[i];
+        auto const& b = polygon[(i + 1) % polygon.size()];
+
+        double dx = b.x - a.x;
+        double dy = b.y - a.y;
+        double lengthSquared = dx * dx + dy * dy;
+
+        if (lengthSquared < 0.000001) continue;
+
+        double t = (
+            (point.x - a.x) * dx +
+            (point.y - a.y) * dy
+        ) / lengthSquared;
+
+        t = std::clamp(t, 0.0, 1.0);
+
+        double closestX = a.x + dx * t;
+        double closestY = a.y + dy * t;
+        double distanceX = point.x - closestX;
+        double distanceY = point.y - closestY;
+
+        double distanceSquared =
+            distanceX * distanceX + distanceY * distanceY;
+
+        if (distanceSquared < bestDistance) {
+            bestDistance = distanceSquared;
+            bestAngle = static_cast<float>(
+                std::atan2(dy, dx) * 180.0 / PI
             );
         }
     }
 
-    return outline;
+    return bestAngle;
 }
 
-std::vector<ShapePoint> buildOptimizedCurrentOutline() {
-    ShapePolygon current = g_shapePolygon;
-    return buildOutlineForPolygon(current);
-}
-
-std::vector<ShapeTriangle> triangulatePolygon(
-    ShapePolygon const& polygon
+std::vector<Placement> makeInsidePlacements(
+    std::vector<ShapePoint> const& polygon,
+    float spacing
 ) {
-    auto outline = buildOutlineForPolygon(polygon);
+    std::vector<Placement> result;
 
-    if (outline.size() < 3) {
-        return {};
+    if (polygon.size() < 3) return result;
+
+    double minX = polygon[0].x;
+    double maxX = polygon[0].x;
+    double minY = polygon[0].y;
+    double maxY = polygon[0].y;
+
+    for (auto const& point : polygon) {
+        minX = std::min(minX, point.x);
+        maxX = std::max(maxX, point.x);
+        minY = std::min(minY, point.y);
+        maxY = std::max(maxY, point.y);
     }
 
-    return shape_editor::triangulate(
-        std::move(outline)
-    );
-}
+    spacing = std::max(8.f, spacing);
 
+    size_t row = 0;
 
-// ============================================================
-// POLYGON GENERATION SETTINGS
-// ============================================================
+    for (double y = minY + spacing * 0.5;
+         y <= maxY;
+         y += spacing, row++) {
 
-void applyPolygonGenerationSettings(
-    std::vector<ShapeTriangle>& triangles
-) {
-    auto const& settings = g_polygonGenerationSettings;
+        double rowOffset = (row % 2) ? spacing * 0.5 : 0.0;
 
-    const double padding = std::clamp(
-        static_cast<double>(settings.trianglePadding),
-        0.0,
-        12.0
-    );
+        for (double x = minX + spacing * 0.5 + rowOffset;
+             x <= maxX;
+             x += spacing) {
 
-    if (padding > 0.0001) {
-        for (auto& triangle : triangles) {
-            ShapePoint center{
-                (triangle.points[0].x + triangle.points[1].x + triangle.points[2].x) / 3.0,
-                (triangle.points[0].y + triangle.points[1].y + triangle.points[2].y) / 3.0
-            };
+            if (result.size() >= MAX_PLACEMENTS) {
+                return result;
+            }
 
-            for (auto& point : triangle.points) {
-                double dx = point.x - center.x;
-                double dy = point.y - center.y;
-                double distance = std::hypot(dx, dy);
+            ShapePoint point{x, y};
 
-                if (distance <= 0.0001) continue;
-
-                double amount = padding / distance;
-                point.x += dx * amount;
-                point.y += dy * amount;
+            if (pointInsidePolygon(point, polygon)) {
+                result.push_back({
+                    ccp(
+                        static_cast<float>(x),
+                        static_cast<float>(y)
+                    ),
+                    nearestTangentAngle(point, polygon)
+                });
             }
         }
     }
 
-    const double chance = std::clamp(
-        static_cast<double>(settings.randomAnchors),
-        0.0,
-        100.0
-    );
+    return result;
+}
 
-    if (chance <= 0.0001 || triangles.empty()) {
-        return;
+std::vector<Placement> makeOutsidePlacements(
+    std::vector<ShapePoint> const& polygon,
+    float spacing,
+    float offset
+) {
+    std::vector<Placement> result;
+
+    if (polygon.size() < 3) return result;
+
+    spacing = std::max(8.f, spacing);
+
+    double area = shape_editor::signedArea(polygon);
+    double normalDirection = area >= 0.0 ? -1.0 : 1.0;
+
+    for (size_t i = 0; i < polygon.size(); i++) {
+        auto const& a = polygon[i];
+        auto const& b = polygon[(i + 1) % polygon.size()];
+
+        double dx = b.x - a.x;
+        double dy = b.y - a.y;
+        double length = std::sqrt(dx * dx + dy * dy);
+
+        if (length < 0.001) continue;
+
+        double tangentX = dx / length;
+        double tangentY = dy / length;
+
+        double normalX = -tangentY * normalDirection;
+        double normalY = tangentX * normalDirection;
+
+        float angle = static_cast<float>(
+            std::atan2(dy, dx) * 180.0 / PI
+        );
+
+        size_t steps = std::max<size_t>(
+            1,
+            static_cast<size_t>(std::ceil(length / spacing))
+        );
+
+        for (size_t step = 0; step < steps; step++) {
+            if (result.size() >= MAX_PLACEMENTS) {
+                return result;
+            }
+
+            double t = static_cast<double>(step) /
+                static_cast<double>(steps);
+
+            double x = a.x + dx * t + normalX * offset;
+            double y = a.y + dy * t + normalY * offset;
+
+            result.push_back({
+                ccp(
+                    static_cast<float>(x),
+                    static_cast<float>(y)
+                ),
+                angle
+            });
+        }
     }
 
-    static std::mt19937 randomEngine{std::random_device{}()};
-    std::uniform_real_distribution<double> percent(0.0, 100.0);
-    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    return result;
+}
 
-    std::vector<ShapeTriangle> refined;
-    refined.reserve(triangles.size() * 2);
+std::vector<Placement> makePathPlacements(
+    std::vector<ShapePoint> const& polygon,
+    float spacing,
+    float offset
+) {
+    std::vector<Placement> result;
 
-    for (auto const& triangle : triangles) {
-        if (percent(randomEngine) >= chance) {
-            refined.push_back(triangle);
-            continue;
+    if (polygon.size() < 2) return result;
+
+    spacing = std::max(8.f, spacing);
+
+    double area = shape_editor::signedArea(polygon);
+    double normalDirection = area >= 0.0 ? -1.0 : 1.0;
+
+    for (size_t i = 0; i < polygon.size(); i++) {
+        auto const& a = polygon[i];
+        auto const& b = polygon[(i + 1) % polygon.size()];
+
+        double dx = b.x - a.x;
+        double dy = b.y - a.y;
+        double length = std::sqrt(dx * dx + dy * dy);
+
+        if (length < 0.001) continue;
+
+        double tangentX = dx / length;
+        double tangentY = dy / length;
+
+        double normalX = -tangentY * normalDirection;
+        double normalY = tangentX * normalDirection;
+
+        float angle = static_cast<float>(
+            -std::atan2(dy, dx) * 180.0 / PI
+        );
+
+        size_t count = std::max<size_t>(
+            1,
+            static_cast<size_t>(std::ceil(length / spacing))
+        );
+
+        double actualSpacing = length / count;
+
+        for (size_t step = 0; step < count; step++) {
+            if (result.size() >= MAX_PLACEMENTS) {
+                return result;
+            }
+
+            double distance = (step + 0.5) * actualSpacing;
+            double t = distance / length;
+
+            double x = a.x + dx * t;
+            double y = a.y + dy * t;
+
+            result.push_back({
+                ccp(
+                    static_cast<float>(x + normalX * offset),
+                    static_cast<float>(y + normalY * offset)
+                ),
+                angle,
+                static_cast<float>(normalX),
+                static_cast<float>(normalY),
+                true
+            });
+        }
+    }
+
+    return result;
+}
+
+float getPathHalfThickness(
+    BrushBounds const& bounds,
+    float angle,
+    float scale
+) {
+    float radians = angle * static_cast<float>(PI / 180.0);
+
+    float halfWidth = std::max(1.f, bounds.width) * 0.5f;
+    float halfHeight = std::max(1.f, bounds.height) * 0.5f;
+
+    float projected =
+        std::abs(std::sin(radians)) * halfWidth +
+        std::abs(std::cos(radians)) * halfHeight;
+
+    return projected * scale;
+}
+
+std::string buildStamp(
+    StoredBrushSet const& set,
+    size_t groupIndex,
+    Placement const& placement,
+    float scale
+) {
+    if (groupIndex >= set.groups.size()) return {};
+
+    auto const& group = set.groups[groupIndex];
+    if (group.empty()) return {};
+
+    size_t firstIndex = group.front();
+
+    if (firstIndex >= set.bounds.size()) return {};
+
+    float baseX = set.bounds[firstIndex].relativeX;
+    float baseY = set.bounds[firstIndex].relativeY;
+
+    float radians = placement.angle *
+        static_cast<float>(PI / 180.0);
+
+    float cosine = std::cos(radians);
+    float sine = std::sin(radians);
+
+    std::string data;
+
+    for (auto objectIndex : group) {
+        if (objectIndex >= set.objects.size()) continue;
+        if (objectIndex >= set.bounds.size()) continue;
+
+        auto const& bounds = set.bounds[objectIndex];
+
+        float localX = bounds.relativeX - baseX;
+        float localY = bounds.relativeY - baseY;
+
+        float rotatedX = localX * cosine - localY * sine;
+        float rotatedY = localX * sine + localY * cosine;
+
+        float offsetX =
+            bounds.offsetX * cosine - bounds.offsetY * sine;
+
+        float offsetY =
+            bounds.offsetX * sine + bounds.offsetY * cosine;
+
+        float finalX =
+            placement.position.x + rotatedX * scale - offsetX * scale;
+
+        float finalY =
+            placement.position.y + rotatedY * scale - offsetY * scale;
+
+        if (placement.alignToEdge) {
+            float halfThickness = getPathHalfThickness(
+                bounds,
+                placement.angle,
+                scale
+            );
+
+            finalX += placement.normalX * halfThickness;
+            finalY += placement.normalY * halfThickness;
         }
 
-        auto const& a = triangle.points[0];
-        auto const& b = triangle.points[1];
-        auto const& c = triangle.points[2];
+        auto position = ccp(finalX, finalY);
 
-        double root = std::sqrt(unit(randomEngine));
-        double second = unit(randomEngine);
+        data += changeObjectValues(
+            set.objects[objectIndex],
+            position,
+            placement.angle,
+            scale
+        );
 
-        double wa = 1.0 - root;
-        double wb = root * (1.0 - second);
-        double wc = root * second;
-
-        ShapePoint anchor{
-            wa * a.x + wb * b.x + wc * c.x,
-            wa * a.y + wb * b.y + wc * c.y
-        };
-
-        refined.push_back({{a, b, anchor}});
-        refined.push_back({{b, c, anchor}});
-        refined.push_back({{c, a, anchor}});
+        data += ";";
     }
 
-    triangles.swap(refined);
+    return data;
 }
 
 } // namespace
 
+bool shapeBrushGenerate() {
+    if (!g_shapePolygon.closed) {
+        FLAlertLayer::create(
+            "SHAPE BRUSH",
+            "Finish a shape first.",
+            "OK"
+        )->show();
 
-bool shapeEditorGenerateTriangles() {
-    auto editor = LevelEditorLayer::get();
-
-    if (!editor || !editor->m_objectLayer) {
         return false;
     }
 
-    std::vector<ShapeTriangle> allTriangles;
+    auto ui = EditorUI::get();
+    auto editor = LevelEditorLayer::get();
 
-    auto const& fillDrawings = shapeEditorGetFillDrawings();
+    if (!ui || !editor || !editor->m_objectLayer ||
+        !editor->m_drawGridLayer) {
+        return false;
+    }
 
-    if (!fillDrawings.empty()) {
-        std::size_t successfulDrawings = 0;
+    float gridSize = editor->m_drawGridLayer->m_gridSize;
+    if (gridSize <= 0.f) return false;
 
-        for (auto const& drawing : fillDrawings) {
-            if (!drawing.closed || drawing.vertices.size() < 3) {
-                continue;
-            }
+    if (g_shapeBrushSelectedSets.empty()) {
+        FLAlertLayer::create(
+            "SHAPE BRUSH",
+            "Select at least one Brush Set.",
+            "OK"
+        )->show();
 
-            auto triangles = triangulatePolygon(drawing);
+        return false;
+    }
 
-            if (triangles.empty()) {
-                log::warn(
-                    "Fill drawing could not be triangulated"
-                );
-                continue;
-            }
+    auto polygon = getPolygon();
 
-            allTriangles.insert(
-                allTriangles.end(),
-                triangles.begin(),
-                triangles.end()
-            );
+    if (polygon.size() < 3) return false;
 
-            successfulDrawings++;
+    std::vector<StoredBrushSet> sets;
+
+    if (!g_shapeBrushSelectedSets.empty()) {
+        StoredBrushSet set;
+
+        if (loadStoredSet(g_shapeBrushSelectedSets.front(), set)) {
+            sets.push_back(std::move(set));
         }
+    }
 
-        if (successfulDrawings == 0) {
-            return false;
-        }
+    if (sets.empty()) return false;
 
-        log::info(
-            "Allium Plus: prepared {} fill drawings and {} triangles",
-            successfulDrawings,
-            allTriangles.size()
+    std::vector<Placement> placements;
+
+    if (g_shapeBrushSettings.mode == ShapeBrushMode::Inside) {
+        placements = makeInsidePlacements(
+            polygon,
+            g_shapeBrushSettings.spacing
+        );
+    }
+    else if (g_shapeBrushSettings.mode == ShapeBrushMode::Outside) {
+        placements = makeOutsidePlacements(
+            polygon,
+            g_shapeBrushSettings.spacing,
+            g_shapeBrushSettings.offset
         );
     }
     else {
-        if (!g_shapePolygon.closed) {
-            return false;
+        placements = makePathPlacements(
+            polygon,
+            g_shapeBrushSettings.spacing,
+            g_shapeBrushSettings.offset
+        );
+    }
+
+    if (placements.empty()) return false;
+
+    std::string allObjectData;
+    size_t generatedCount = 0;
+
+    auto const& set = sets.front();
+
+    for (auto const& placement : placements) {
+        if (set.groups.empty()) continue;
+
+        size_t groupIndex = 0;
+
+        if (g_shapeBrushSettings.distribution ==
+            ShapeBrushDistribution::Random) {
+
+            std::uniform_int_distribution<size_t> randomGroup(
+                0,
+                set.groups.size() - 1
+            );
+
+            groupIndex = randomGroup(s_random);
+        }
+        else {
+            groupIndex = generatedCount % set.groups.size();
         }
 
-        auto outline = buildOptimizedCurrentOutline();
+        Placement finalPlacement = placement;
+        finalPlacement.position.y -= gridSize * 3.f;
 
-        if (outline.size() < 3) {
-            return false;
+        if (!g_shapeBrushSettings.rotateToPath) {
+            finalPlacement.angle = 0.f;
         }
 
-        allTriangles = shape_editor::triangulate(
-            std::move(outline)
+        allObjectData += buildStamp(
+            set,
+            groupIndex,
+            finalPlacement,
+            std::max(0.05f, g_shapeBrushSettings.scale)
         );
+
+        generatedCount++;
     }
 
-    if (allTriangles.empty()) {
-        return false;
-    }
+    if (allObjectData.empty()) return false;
 
-    applyPolygonGenerationSettings(allTriangles);
-
-    auto objects = cocos2d::CCArray::create();
-
-    if (!objects) {
-        return false;
-    }
-
-    constexpr double OBJECT_SCALE = 30.0;
-    constexpr double PI = 3.14159265358979323846;
-
-    int colorID = 0;
-
-    auto ui = EditorUI::get();
-
-    if (ui && ui->m_selectedObject) {
-        if (ui->m_selectedObject->m_baseColor) {
-            colorID =
-                ui->m_selectedObject->m_baseColor->m_colorID;
-        }
-    }
-
-    for (auto const& triangle : allTriangles) {
-        auto const& p1 = triangle.points[0];
-        auto const& p2 = triangle.points[1];
-        auto const& p3 = triangle.points[2];
-
-        double ix = (p1.x - p3.x) / OBJECT_SCALE;
-        double iy = (p1.y - p3.y) / OBJECT_SCALE;
-
-        double jx = (p2.x - p1.x) / OBJECT_SCALE;
-        double jy = (p2.y - p1.y) / OBJECT_SCALE;
-
-        double scaleX = std::sqrt(
-            ix * ix + iy * iy
-        );
-
-        double scaleY = std::sqrt(
-            jx * jx + jy * jy
-        );
-
-        if (
-            scaleX < 0.001 ||
-            scaleY < 0.001
-        ) {
-            continue;
-        }
-
-        double rotationY = std::atan2(
-            -iy,
-            ix
-        );
-
-        double rotationX = std::atan2(
-            jx,
-            jy
-        );
-
-        cocos2d::CCPoint position(
-            static_cast<float>(
-                (p2.x + p3.x) * 0.5
-            ),
-            static_cast<float>(
-                (p2.y + p3.y) * 0.5
-            )
-        );
-
-        auto object = editor->createObject(
-            693,
-            position,
-            false
-        );
-
-        if (!object) {
-            continue;
-        }
-
-        object->setRotationX(
-            static_cast<float>(
-                rotationX * 180.0 / PI
-            )
-        );
-
-        object->setRotationY(
-            static_cast<float>(
-                rotationY * 180.0 / PI
-            )
-        );
-
-        object->updateCustomScaleX(
-            static_cast<float>(scaleX)
-        );
-
-        object->updateCustomScaleY(
-            static_cast<float>(scaleY)
-        );
-
-        if (object->m_baseColor) {
-            object->m_baseColor->m_colorID = colorID;
-            object->m_updateParents = true;
-        }
-
-        if (object->m_detailColor) {
-            object->m_detailColor->m_colorID = colorID;
-            object->m_updateParents = true;
-        }
-
-        objects->addObject(object);
-
-        if (editor->m_undoObjects) {
-            editor->m_undoObjects->removeLastObject();
-        }
-    }
-
-    if (objects->count() == 0) {
-        return false;
-    }
-
-    if (ui) {
-        ui->deselectAll();
-        ui->selectObjects(objects, false);
-        ui->onGroupSticky(nullptr);
-        ui->deselectAll();
-    }
-
-    if (editor->m_undoObjects) {
-        editor->m_undoObjects->addObject(
-            UndoObject::createWithArray(
-                objects,
-                UndoCommand::Paste
-            )
-        );
-    }
-
-    if (!shapeOutlineGenerateConfiguredFromTriangles(allTriangles)) {
-        log::warn(
-            "Polygons were generated, but their outline could not be created"
-        );
-    }
+    ui->pasteObjects(allObjectData, false, false);
 
     log::info(
-        "Allium Plus: generated {} triangles from all fill drawings",
-        allTriangles.size()
+        "Shape Brush: generated {} stamps from {} sets",
+        generatedCount,
+        sets.size()
     );
 
     return true;
