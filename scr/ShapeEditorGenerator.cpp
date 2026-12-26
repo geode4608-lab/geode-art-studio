@@ -864,7 +864,8 @@ bool insertDistributedAnchor(
 }
 
 std::vector<ShapeTriangle> applyPolygonGenerationSettings(
-    std::vector<ShapeTriangle> const& source
+    std::vector<ShapeTriangle> const& source,
+    std::vector<ShapeTriangle>* outlineTriangles
 ) {
     std::vector<ShapeTriangle> result = source;
 
@@ -917,6 +918,13 @@ std::vector<ShapeTriangle> applyPolygonGenerationSettings(
         )) {
             break;
         }
+    }
+
+    // Сохраняем геометрию сетки до Triangle Padding.
+    // Игровые объекты получат раздвинутые треугольники,
+    // а Polygon Outline будет строиться по исходным общим рёбрам.
+    if (outlineTriangles) {
+        *outlineTriangles = result;
     }
 
     // Triangle Padding применяется последним.
@@ -1033,8 +1041,12 @@ bool shapeEditorGenerateTriangles() {
         return false;
     }
 
+    // Отдельная сетка для Outline, без Triangle Padding.
+    std::vector<ShapeTriangle> outlineTriangles;
+
     allTriangles = applyPolygonGenerationSettings(
-        allTriangles
+        allTriangles,
+        &outlineTriangles
     );
 
     if (allTriangles.empty()) {
@@ -1181,7 +1193,8 @@ bool shapeEditorGenerateTriangles() {
         );
     }
 
-    if (!shapeOutlineGenerateConfiguredFromTriangles(allTriangles)) {
+    // Outline получает сетку до Triangle Padding.
+    if (!shapeOutlineGenerateConfiguredFromTriangles(outlineTriangles)) {
         log::warn(
             "Polygons were generated, but their outline could not be created"
         );
