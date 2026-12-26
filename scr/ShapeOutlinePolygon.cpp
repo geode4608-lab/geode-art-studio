@@ -332,6 +332,96 @@ void buildFromContours(
 }
 
 // ------------------------------------------------------------
+// НОВОЕ: все уникальные рёбра отдельных треугольников.
+//
+// Общие стороны двух соседних треугольников добавляются
+// только один раз. Внутренние рёбра при этом сохраняются.
+//
+// Для этого режима не используется определение вложенности
+// контуров: треугольники не являются независимыми отверстиями.
+// ------------------------------------------------------------
+
+void buildFromTriangleContours(
+    std::vector<std::vector<ShapePoint>> const& contours,
+    std::vector<Segment>& segments
+) {
+    struct EdgeData {
+        Vec2 a;
+        Vec2 b;
+    };
+
+    std::map<std::array<long long, 4>, EdgeData> edges;
+
+    for (auto const& triangle : contours) {
+        if (triangle.size() != 3) {
+            continue;
+        }
+
+        for (size_t i = 0; i < 3; i++) {
+            Vec2 a{
+                triangle[i].x,
+                triangle[i].y
+            };
+
+            Vec2 b{
+                triangle[(i + 1) % 3].x,
+                triangle[(i + 1) % 3].y
+            };
+
+            if (length(sub(b, a)) < EPSILON) {
+                continue;
+            }
+
+            auto key = edgeKey(a, b);
+
+            if (edges.find(key) == edges.end()) {
+                // Используем стабильный порядок концов ребра.
+                // Благодаря этому направление нормали не зависит
+                // от порядка вершин соседних треугольников.
+                auto ka = pointKey(a);
+                auto kb = pointKey(b);
+
+                if (kb < ka) {
+                    std::swap(a, b);
+                }
+
+                edges.emplace(
+                    key,
+                    EdgeData{a, b}
+                );
+            }
+        }
+    }
+
+    for (auto const& entry : edges) {
+        auto const& edge = entry.second;
+
+        Vec2 direction = normalize(
+            sub(edge.b, edge.a)
+        );
+
+        if (length(direction) < EPSILON) {
+            continue;
+        }
+
+        // Единая нормаль для полосы вокруг ребра.
+        // Полоса центрируется относительно ребра,
+        // поэтому направление не вызывает вылетов наружу.
+        Vec2 normal{
+            -direction.y,
+            direction.x
+        };
+
+        addSegment(
+            segments,
+            edge.a,
+            edge.b,
+            normal
+        );
+    }
+}
+
+// ------------------------------------------------------------
 // Объединение соседних коллинеарных отрезков
 // ------------------------------------------------------------
 
@@ -402,7 +492,6 @@ std::vector<Segment> mergeCollinearSegments(
                     sub(input[second].b, input[second].a)
                 );
 
-                // Разрешаем только один и тот же прямой участок.
                 if (std::abs(cross(dirA, dirB)) > 0.00001) {
                     continue;
                 }
@@ -722,10 +811,16 @@ GameObject* createAlliumSquare(
 
 // ------------------------------------------------------------
 // Генерация геометрической обводки
+//
+// simpleBands = true:
+// каждое ребро получает самостоятельную полосу с прямыми
+// торцами. Пересечения линий в вершинах не рассчитываются.
+// Это используется для плотной сети треугольников.
 // ------------------------------------------------------------
 
 bool generateGeometry(
-    std::vector<Segment> const& sourceSegments
+    std::vector<Segment> const& sourceSegments,
+    bool simpleBands = false
 ) {
     auto editor = LevelEditorLayer::get();
     auto ui = EditorUI::get();
@@ -739,7 +834,6 @@ bool generateGeometry(
         return false;
     }
 
-    // Убираем искусственное дробление прямых рёбер.
     auto segments = mergeCollinearSegments(sourceSegments);
 
     if (segments.empty()) {
@@ -762,52 +856,73 @@ bool generateGeometry(
     double halfWidth = width * 0.5;
     double offset = g_shapeOutlineSettings.offset;
 
-    // Запоминаем соседние рёбра каждой вершины.
     std::map<
         std::array<long long, 2>,
         std::vector<EndpointRef>
     > adjacency;
 
-    for (size_t i = 0; i < segments.size(); i++) {
-        adjacency[pointKey(segments[i].a)].push_back({
-            i,
-            true
-        });
+    if (!simpleBands) {
+        for (size_t i = 0; i < segments.size(); i++) {
+            adjacency[pointKey(segments[i].a)].push_back({
+                i,
+                true
+            });
 
-        adjacency[pointKey(segments[i].b)].push_back({
-            i,
-            false
-        });
+            adjacency[pointKey(segments[i].b)].push_back({
+                i,
+                false
+            });
+        }
     }
 
-    // На каждое объединённое прямое ребро создаётся
-    // ровно один растянутый декоративный квадрат.
     for (size_t i = 0; i < segments.size(); i++) {
         auto const& segment = segments[i];
 
-        Vec2 startPositive = calculateJoinPoint(
-            i,
-            true,
-            offset + halfWidth,
-            segments,
-            adjacency
-        );
+        Vec2 startPositive;
+        Vec2 endPositive;
+        Vec2 startNegative;
 
-        Vec2 endPositive = calculateJoinPoint(
-            i,
-            false,
-            offset + halfWidth,
-            segments,
-            adjacency
-        );
+        if (simpleBands) {
+            // Ровная полоса вокруг ребра без miter-пересечений.
+            Vec2 positiveNormal = mul(
+                segment.normal,
+                offset + halfWidth
+            );
 
-        Vec2 startNegative = calculateJoinPoint(
-            i,
-            true,
-            offset - halfWidth,
-            segments,
-            adjacency
-        );
+            Vec2 negativeNormal = mul(
+                segment.normal,
+                offset - halfWidth
+            );
+
+            startPositive = add(segment.a, positiveNormal);
+            endPositive = add(segment.b, positiveNormal);
+            startNegative = add(segment.a, negativeNormal);
+        }
+        else {
+            startPositive = calculateJoinPoint(
+                i,
+                true,
+                offset + halfWidth,
+                segments,
+                adjacency
+            );
+
+            endPositive = calculateJoinPoint(
+                i,
+                false,
+                offset + halfWidth,
+                segments,
+                adjacency
+            );
+
+            startNegative = calculateJoinPoint(
+                i,
+                true,
+                offset - halfWidth,
+                segments,
+                adjacency
+            );
+        }
 
         createAlliumSquare(
             editor,
@@ -847,7 +962,6 @@ bool generateGeometry(
 
 // ------------------------------------------------------------
 // Получение исходного контура Shape Editor.
-// Этот контур не зависит от Random Anchors и Triangle Padding.
 // ------------------------------------------------------------
 
 ShapePoint outlineMidpoint(
@@ -986,12 +1100,6 @@ std::vector<std::vector<ShapePoint>> buildCurrentSourceContours() {
     return contours;
 }
 
-// ------------------------------------------------------------
-// Отдельные контуры всех готовых треугольников.
-// В отличие от внешнего контура, здесь сохраняются и общие
-// внутренние рёбра между соседними треугольниками.
-// ------------------------------------------------------------
-
 std::vector<std::vector<ShapePoint>> buildTriangleContours(
     std::vector<ShapeTriangle> const& triangles
 ) {
@@ -1034,6 +1142,23 @@ bool generateFromContours(
     );
 
     return generateGeometry(segments);
+}
+
+// Новый отдельный путь для обводки всех треугольников.
+bool generateFromTriangleContours(
+    std::vector<std::vector<ShapePoint>> const& contours
+) {
+    std::vector<Segment> segments;
+
+    buildFromTriangleContours(
+        contours,
+        segments
+    );
+
+    return generateGeometry(
+        segments,
+        true
+    );
 }
 
 } // namespace
@@ -1088,7 +1213,7 @@ bool shapeOutlineGenerateConfiguredFromTriangles(
             return shapeOutlineGenerateFromContours(triangleContours);
         }
 
-        return generateFromContours(triangleContours);
+        return generateFromTriangleContours(triangleContours);
     }
 
     auto contours = buildCurrentSourceContours();
@@ -1150,7 +1275,7 @@ bool shapeOutlineGenerateConfiguredFromPolygon(
             return shapeOutlineGenerateFromContours(triangleContours);
         }
 
-        return generateFromContours(triangleContours);
+        return generateFromTriangleContours(triangleContours);
     }
 
     if (!g_shapeOutlineSettings.polygonMode) {
