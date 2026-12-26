@@ -1,579 +1,662 @@
-#include "ShapeEditorCore.hpp"
-#include "ShapeOutlineGenerator.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <cstddef>
-#include <vector>
+#pragma once
 
-using namespace geode::prelude;
+#include "ArtStudioCore.hpp"
+#include "ArtStudioSettingsPopup.hpp"
+#include "BrushSetNamePopup.hpp"
+#include "ui/EditorInput.hpp"
 
-namespace {
+class ObjectBrushPopup : public geode::Popup {
+protected:
+    CCLabelBMFont* m_status = nullptr;
+    CCLabelBMFont* m_setLabel = nullptr;
 
-constexpr double SIMPLIFY_TOLERANCE = 1.25;
-constexpr double MIDPOINT_EPSILON = 0.0001;
-constexpr int CURVE_SEGMENTS = 12;
+    bool m_deleteArmed = false;
 
-double distanceSquared(
-    ShapePoint const& a,
-    ShapePoint const& b
-) {
-    double dx = a.x - b.x;
-    double dy = a.y - b.y;
-    return dx * dx + dy * dy;
-}
+    std::vector<GameObject*> getSelectedObjects() {
+        std::vector<GameObject*> objects;
+        auto editor = EditorUI::get();
 
-double pointSegmentDistanceSquared(
-    ShapePoint const& point,
-    ShapePoint const& start,
-    ShapePoint const& end
-) {
-    double dx = end.x - start.x;
-    double dy = end.y - start.y;
+        if (!editor) return objects;
 
-    double lengthSquared = dx * dx + dy * dy;
-
-    if (lengthSquared <= 1e-12) {
-        return distanceSquared(point, start);
-    }
-
-    double t =
-        ((point.x - start.x) * dx +
-         (point.y - start.y) * dy) /
-        lengthSquared;
-
-    t = std::clamp(t, 0.0, 1.0);
-
-    ShapePoint projection{
-        start.x + dx * t,
-        start.y + dy * t
-    };
-
-    return distanceSquared(point, projection);
-}
-
-std::vector<ShapePoint> simplifyOpen(
-    std::vector<ShapePoint> const& points,
-    double tolerance
-) {
-    if (points.size() <= 2) {
-        return points;
-    }
-
-    double toleranceSquared = tolerance * tolerance;
-
-    std::vector<bool> keep(points.size(), false);
-    keep.front() = true;
-    keep.back() = true;
-
-    std::vector<std::pair<std::size_t, std::size_t>> stack;
-    stack.push_back({0, points.size() - 1});
-
-    while (!stack.empty()) {
-        auto range = stack.back();
-        stack.pop_back();
-
-        std::size_t first = range.first;
-        std::size_t last = range.second;
-
-        if (last <= first + 1) {
-            continue;
-        }
-
-        double maximumDistance = toleranceSquared;
-        std::size_t maximumIndex = last;
-
-        for (std::size_t i = first + 1; i < last; ++i) {
-            double distance = pointSegmentDistanceSquared(
-                points[i],
-                points[first],
-                points[last]
-            );
-
-            if (distance > maximumDistance) {
-                maximumDistance = distance;
-                maximumIndex = i;
-            }
-        }
-
-        if (maximumIndex == last) {
-            continue;
-        }
-
-        keep[maximumIndex] = true;
-
-        stack.push_back({first, maximumIndex});
-        stack.push_back({maximumIndex, last});
-    }
-
-    std::vector<ShapePoint> result;
-    result.reserve(points.size());
-
-    for (std::size_t i = 0; i < points.size(); ++i) {
-        if (keep[i]) {
-            result.push_back(points[i]);
-        }
-    }
-
-    return result;
-}
-
-std::vector<ShapePoint> simplifyClosed(
-    std::vector<ShapePoint> const& points,
-    double tolerance
-) {
-    if (points.size() <= 3) {
-        return points;
-    }
-
-    std::size_t first = 0;
-    std::size_t opposite = 1;
-    double maximumDistance = 0.0;
-
-    for (std::size_t i = 1; i < points.size(); ++i) {
-        double distance = distanceSquared(
-            points[first],
-            points[i]
-        );
-
-        if (distance > maximumDistance) {
-            maximumDistance = distance;
-            opposite = i;
-        }
-    }
-
-    if (maximumDistance < 1e-8) {
-        return points;
-    }
-
-    std::vector<ShapePoint> firstChain;
-    std::vector<ShapePoint> secondChain;
-
-    for (
-        std::size_t i = first;
-        ;
-        i = (i + 1) % points.size()
-    ) {
-        firstChain.push_back(points[i]);
-
-        if (i == opposite) {
-            break;
-        }
-    }
-
-    for (
-        std::size_t i = opposite;
-        ;
-        i = (i + 1) % points.size()
-    ) {
-        secondChain.push_back(points[i]);
-
-        if (i == first) {
-            break;
-        }
-    }
-
-    auto simplifiedFirst = simplifyOpen(
-        firstChain,
-        tolerance
-    );
-
-    auto simplifiedSecond = simplifyOpen(
-        secondChain,
-        tolerance
-    );
-
-    std::vector<ShapePoint> result;
-
-    result.reserve(
-        simplifiedFirst.size() +
-        simplifiedSecond.size()
-    );
-
-    for (auto const& point : simplifiedFirst) {
-        result.push_back(point);
-    }
-
-    if (simplifiedSecond.size() > 2) {
-        for (
-            std::size_t i = 1;
-            i + 1 < simplifiedSecond.size();
-            ++i
-        ) {
-            result.push_back(simplifiedSecond[i]);
-        }
-    }
-
-    if (result.size() < 3) {
-        return points;
-    }
-
-    return result;
-}
-
-ShapePoint midpoint(
-    ShapePoint const& a,
-    ShapePoint const& b
-) {
-    return {
-        (a.x + b.x) * 0.5,
-        (a.y + b.y) * 0.5
-    };
-}
-
-ShapePoint quadraticBezier(
-    ShapePoint const& start,
-    ShapePoint const& control,
-    ShapePoint const& end,
-    double t
-) {
-    double inverse = 1.0 - t;
-
-    double a = inverse * inverse;
-    double b = 2.0 * inverse * t;
-    double c = t * t;
-
-    return {
-        a * start.x + b * control.x + c * end.x,
-        a * start.y + b * control.y + c * end.y
-    };
-}
-
-bool hasOnlyStraightEdges(
-    ShapePolygon const& polygon
-) {
-    auto const& vertices = polygon.vertices;
-    auto const& controls = polygon.edgeControls;
-
-    if (
-        !polygon.closed ||
-        vertices.size() < 3 ||
-        controls.size() < vertices.size()
-    ) {
-        return false;
-    }
-
-    for (std::size_t i = 0; i < vertices.size(); ++i) {
-        auto const& a = vertices[i];
-        auto const& b = vertices[(i + 1) % vertices.size()];
-        auto const& control = controls[i];
-
-        ShapePoint expected = midpoint(a, b);
-
-        if (
-            distanceSquared(control, expected) >
-            MIDPOINT_EPSILON * MIDPOINT_EPSILON
-        ) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-std::vector<ShapePoint> buildOutlineForPolygon(
-    ShapePolygon const& polygon
-) {
-    if (!polygon.closed || polygon.vertices.size() < 3) {
-        return {};
-    }
-
-    // Прямые Fill-контуры не нуждаются в промежуточных
-    // точках кривой. Сразу упрощаем их вершины.
-    if (hasOnlyStraightEdges(polygon)) {
-        auto simplified = simplifyClosed(
-            polygon.vertices,
-            SIMPLIFY_TOLERANCE
-        );
-
-        if (simplified.size() >= 3) {
-            return simplified;
-        }
-
-        return polygon.vertices;
-    }
-
-    // Если пользователь изогнул стороны, сохраняем кривую.
-    std::vector<ShapePoint> outline;
-    auto const& vertices = polygon.vertices;
-
-    outline.push_back(vertices.front());
-
-    for (std::size_t i = 0; i < vertices.size(); ++i) {
-        std::size_t next = (i + 1) % vertices.size();
-
-        auto const& start = vertices[i];
-        auto const& end = vertices[next];
-
-        ShapePoint control = midpoint(start, end);
-
-        if (i < polygon.edgeControls.size()) {
-            control = polygon.edgeControls[i];
-        }
-
-        for (int step = 1; step <= CURVE_SEGMENTS; ++step) {
-            double t =
-                static_cast<double>(step) /
-                static_cast<double>(CURVE_SEGMENTS);
-
-            outline.push_back(
-                quadraticBezier(start, control, end, t)
-            );
-        }
-    }
-
-    return outline;
-}
-
-std::vector<ShapePoint> buildOptimizedCurrentOutline() {
-    ShapePolygon current = g_shapePolygon;
-    return buildOutlineForPolygon(current);
-}
-
-std::vector<ShapeTriangle> triangulatePolygon(
-    ShapePolygon const& polygon
-) {
-    auto outline = buildOutlineForPolygon(polygon);
-
-    if (outline.size() < 3) {
-        return {};
-    }
-
-    return shape_editor::triangulate(
-        std::move(outline)
-    );
-}
-
-} // namespace
-
-
-bool shapeEditorGenerateTriangles() {
-    auto editor = LevelEditorLayer::get();
-
-    if (!editor || !editor->m_objectLayer) {
-        return false;
-    }
-
-    std::vector<ShapeTriangle> allTriangles;
-
-    auto const& fillDrawings = shapeEditorGetFillDrawings();
-
-    if (!fillDrawings.empty()) {
-        // ====================================================
-        // FILL TOOL: ГЕНЕРИРУЕМ ВСЕ СОХРАНЁННЫЕ ЧЕРТЕЖИ
-        // ====================================================
-
-        std::size_t successfulDrawings = 0;
-
-        for (auto const& drawing : fillDrawings) {
-            if (!drawing.closed || drawing.vertices.size() < 3) {
-                continue;
-            }
-
-            auto triangles = triangulatePolygon(drawing);
-
-            if (triangles.empty()) {
-                log::warn(
-                    "Fill drawing could not be triangulated"
+        if (editor->m_selectedObjects &&
+            editor->m_selectedObjects->count() > 0) {
+            for (int i = 0; i < editor->m_selectedObjects->count(); i++) {
+                auto object = static_cast<GameObject*>(
+                    editor->m_selectedObjects->objectAtIndex(i)
                 );
-                continue;
+
+                if (object) objects.push_back(object);
+            }
+        }
+        else if (editor->m_selectedObject) {
+            objects.push_back(editor->m_selectedObject);
+        }
+
+        std::vector<GameObject*> uniqueObjects;
+
+        for (auto object : objects) {
+            if (object && std::find(
+                uniqueObjects.begin(), uniqueObjects.end(), object
+            ) == uniqueObjects.end()) {
+                uniqueObjects.push_back(object);
+            }
+        }
+
+        return uniqueObjects;
+    }
+
+    void addActionButton(
+        const char* text,
+        float x,
+        std::function<void()> callback
+    ) {
+        auto menu = CCMenu::create();
+        menu->setPosition({x, 210.f});
+
+        auto sprite = ButtonSprite::create(
+            text, 90, 0, 0.42f, false,
+            "bigFont.fnt", "GJ_button_02.png", 0.f
+        );
+
+        auto button = CCMenuItemExt::createSpriteExtra(
+            sprite,
+            [callback](CCMenuItemSpriteExtra*) {
+                callback();
+            }
+        );
+
+        menu->addChild(button);
+        m_mainLayer->addChild(menu);
+    }
+
+    void saveSelectedSet(std::string const& name) {
+        auto editor = EditorUI::get();
+
+        if (!editor || !editor->m_editorLayer) {
+            m_status->setString("EDITOR NOT READY");
+            return;
+        }
+
+        auto objects = getSelectedObjects();
+
+        if (objects.empty()) {
+            m_status->setString("SELECT OBJECTS FIRST");
+            return;
+        }
+
+        std::map<int, cocos2d::CCPoint> linkedAnchors;
+
+        for (auto object : objects) {
+            if (!object) continue;
+
+            int linkedID = object->m_linkedGroup;
+
+            if (linkedID > 0 &&
+                linkedAnchors.find(linkedID) == linkedAnchors.end()) {
+                linkedAnchors[linkedID] = object->getPosition();
+            }
+        }
+
+        std::vector<std::string> serializedObjects;
+        std::vector<std::string> serializedBounds;
+        std::vector<std::string> serializedLinks;
+
+        for (auto object : objects) {
+            if (!object) continue;
+
+            auto data = object->getSaveString(editor->m_editorLayer);
+
+            if (data.empty()) continue;
+
+            serializedObjects.push_back(normalizeBrushObject(data));
+
+            int linkedID = object->m_linkedGroup;
+
+            serializedLinks.push_back(std::to_string(linkedID));
+
+            auto rect = object->getObjectRect();
+
+            float width = std::max(1.f, rect.size.width);
+            float height = std::max(1.f, rect.size.height);
+
+            float offsetX =
+                rect.origin.x + rect.size.width * 0.5f -
+                object->getPositionX();
+
+            float offsetY =
+                rect.origin.y + rect.size.height * 0.5f -
+                object->getPositionY();
+
+            float relativeX = 0.f;
+            float relativeY = 0.f;
+
+            if (linkedID > 0) {
+                auto anchor = linkedAnchors[linkedID];
+
+                relativeX = object->getPositionX() - anchor.x;
+                relativeY = object->getPositionY() - anchor.y;
             }
 
-            allTriangles.insert(
-                allTriangles.end(),
-                triangles.begin(),
-                triangles.end()
+            serializedBounds.push_back(fmt::format(
+                "{},{},{},{},{},{}",
+                width,
+                height,
+                offsetX,
+                offsetY,
+                relativeX,
+                relativeY
+            ));
+        }
+
+        if (serializedObjects.empty()) {
+            m_status->setString("NOTHING TO SAVE");
+            return;
+        }
+
+        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            {}
+        );
+
+        auto it = std::find(names.begin(), names.end(), name);
+        size_t index = 0;
+
+        if (it == names.end()) {
+            index = names.size();
+            names.push_back(name);
+        }
+        else {
+            index = static_cast<size_t>(
+                std::distance(names.begin(), it)
             );
-
-            successfulDrawings++;
         }
 
-        if (successfulDrawings == 0) {
-            return false;
-        }
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-data-{}", index),
+            serializedObjects
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-bounds-{}", index),
+            serializedBounds
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-links-{}", index),
+            serializedLinks
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            names
+        );
+
+        g_brushSetNames = names;
+        g_brushSelectedSet = static_cast<int>(index);
+        loadSelectedBrushSet();
+
+        updateSetLabel(m_setLabel);
+
+        m_status->setString(
+            fmt::format("SAVED: {}", name).c_str()
+        );
 
         log::info(
-            "Allium Plus: prepared {} fill drawings and {} triangles",
-            successfulDrawings,
-            allTriangles.size()
+            "Allium Plus: saved brush set '{}' with {} objects",
+            name,
+            serializedObjects.size()
         );
     }
-    else {
-        // ====================================================
-        // ОБЫЧНЫЙ SHAPE EDITOR / LASSO
-        // ====================================================
 
-        if (!g_shapePolygon.closed) {
-            return false;
+    void promptSaveSet() {
+        if (getSelectedObjects().empty()) {
+            m_status->setString("SELECT OBJECTS FIRST");
+            return;
         }
 
-        auto outline = buildOptimizedCurrentOutline();
+        auto popup = BrushSetNamePopup::create(
+            [this](std::string const& name) {
+                saveSelectedSet(name);
+            }
+        );
 
-        if (outline.size() < 3) {
-            return false;
+        if (popup) popup->show();
+    }
+
+    void showSets() {
+        auto names = Mod::get()->getSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            {}
+        );
+
+        if (names.empty()) {
+            FLAlertLayer::create(
+                "SAVED BRUSH SETS",
+                "No brush sets saved yet.",
+                "OK"
+            )->show();
+
+            return;
         }
 
-        allTriangles = shape_editor::triangulate(
-            std::move(outline)
+        std::string message;
+
+        for (size_t i = 0; i < names.size(); i++) {
+            auto objects = Mod::get()->getSavedValue<std::vector<std::string>>(
+                fmt::format("brush-set-data-{}", i),
+                {}
+            );
+
+            message += fmt::format(
+                "{}  ({} objects)\n",
+                names[i],
+                objects.size()
+            );
+        }
+
+        FLAlertLayer::create(
+            "SAVED BRUSH SETS",
+            message.c_str(),
+            "OK"
+        )->show();
+    }
+
+    void deleteSelectedSet() {
+        loadBrushSetNames();
+
+        if (g_brushSelectedSet < 0 ||
+            g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
+            m_status->setString("NO SET TO DELETE");
+            return;
+        }
+
+        auto names = g_brushSetNames;
+        size_t deletedIndex = static_cast<size_t>(g_brushSelectedSet);
+
+        if (g_brushActive) {
+            g_brushActive = false;
+            updateBrushButtonVisual();
+            clearGlobalBrushPreview();
+        }
+
+        for (size_t i = deletedIndex; i + 1 < names.size(); i++) {
+            auto nextData =
+                Mod::get()->getSavedValue<std::vector<std::string>>(
+                    fmt::format("brush-set-data-{}", i + 1),
+                    {}
+                );
+
+            auto nextBounds =
+                Mod::get()->getSavedValue<std::vector<std::string>>(
+                    fmt::format("brush-set-bounds-{}", i + 1),
+                    {}
+                );
+
+            auto nextLinks =
+                Mod::get()->getSavedValue<std::vector<std::string>>(
+                    fmt::format("brush-set-links-{}", i + 1),
+                    {}
+                );
+
+            Mod::get()->setSavedValue<std::vector<std::string>>(
+                fmt::format("brush-set-data-{}", i),
+                nextData
+            );
+
+            Mod::get()->setSavedValue<std::vector<std::string>>(
+                fmt::format("brush-set-bounds-{}", i),
+                nextBounds
+            );
+
+            Mod::get()->setSavedValue<std::vector<std::string>>(
+                fmt::format("brush-set-links-{}", i),
+                nextLinks
+            );
+        }
+
+        size_t lastIndex = names.size() - 1;
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-data-{}", lastIndex),
+            {}
         );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-bounds-{}", lastIndex),
+            {}
+        );
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            fmt::format("brush-set-links-{}", lastIndex),
+            {}
+        );
+
+        names.erase(names.begin() + deletedIndex);
+
+        Mod::get()->setSavedValue<std::vector<std::string>>(
+            "brush-set-names",
+            names
+        );
+
+        g_brushSetNames = names;
+
+        if (names.empty()) {
+            g_brushSelectedSet = -1;
+        }
+        else {
+            g_brushSelectedSet = std::min(
+                static_cast<int>(deletedIndex),
+                static_cast<int>(names.size()) - 1
+            );
+        }
+
+        loadSelectedBrushSet();
+        updateSetLabel(m_setLabel);
+
+        m_status->setString("BRUSH SET DELETED");
+
+        log::info("Allium Plus: deleted brush set");
     }
 
-    if (allTriangles.empty()) {
-        return false;
+    void updateSetLabel(CCLabelBMFont* label) {
+        loadBrushSetNames();
+
+        if (!label) return;
+
+        if (g_brushSelectedSet < 0 ||
+            g_brushSelectedSet >= static_cast<int>(g_brushSetNames.size())) {
+            label->setString("NO SET SELECTED");
+            return;
+        }
+
+        label->setString(g_brushSetNames[g_brushSelectedSet].c_str());
     }
 
-    // ========================================================
-    // СОЗДАНИЕ ИГРОВЫХ ОБЪЕКТОВ ДЛЯ ВСЕХ ТРЕУГОЛЬНИКОВ
-    // ========================================================
+    const char* getBrushModeName() {
+        switch (g_brushMode) {
+            case BrushMode::Stamp:
+                return "STAMP";
 
-    auto objects = cocos2d::CCArray::create();
+            case BrushMode::Line:
+                return "LINE";
 
-    if (!objects) {
-        return false;
-    }
+            case BrushMode::LinearPoints:
+                return "LINEAR POINTS";
 
-    constexpr double OBJECT_SCALE = 30.0;
-    constexpr double PI = 3.14159265358979323846;
+            case BrushMode::CurvePoints:
+                return "CURVE POINTS";
 
-    int colorID = 0;
-
-    auto ui = EditorUI::get();
-
-    if (ui && ui->m_selectedObject) {
-        if (ui->m_selectedObject->m_baseColor) {
-            colorID =
-                ui->m_selectedObject->m_baseColor->m_colorID;
+            default:
+                return "STAMP";
         }
     }
 
-    for (auto const& triangle : allTriangles) {
-        auto const& p1 = triangle.points[0];
-        auto const& p2 = triangle.points[1];
-        auto const& p3 = triangle.points[2];
+    bool init() {
+        if (!Popup::init(340.f, 250.f)) return false;
 
-        double ix = (p1.x - p3.x) / OBJECT_SCALE;
-        double iy = (p1.y - p3.y) / OBJECT_SCALE;
+        setTitle("OBJECT BRUSH");
 
-        double jx = (p2.x - p1.x) / OBJECT_SCALE;
-        double jy = (p2.y - p1.y) / OBJECT_SCALE;
-
-        double scaleX = std::sqrt(
-            ix * ix + iy * iy
+        int savedMode = Mod::get()->getSavedValue<int>(
+            "brush-mode",
+            0
         );
 
-        double scaleY = std::sqrt(
-            jx * jx + jy * jy
+        savedMode = std::clamp(savedMode, 0, 3);
+        g_brushMode = static_cast<BrushMode>(savedMode);
+
+        int savedSource = Mod::get()->getSavedValue<int>(
+            "brush-source",
+            0
         );
 
-        if (
-            scaleX < 0.001 ||
-            scaleY < 0.001
-        ) {
-            continue;
-        }
+        savedSource = std::clamp(savedSource, 0, 1);
+        g_brushSource = static_cast<BrushSource>(savedSource);
 
-        double rotationY = std::atan2(
-            -iy,
-            ix
-        );
-
-        double rotationX = std::atan2(
-            jx,
-            jy
-        );
-
-        cocos2d::CCPoint position(
-            static_cast<float>(
-                (p2.x + p3.x) * 0.5
+        g_geometryBrushWidth = std::clamp(
+            Mod::get()->getSavedValue<float>(
+                "brush-geometry-width",
+                30.f
             ),
-            static_cast<float>(
-                (p2.y + p3.y) * 0.5
-            )
+            3.f,
+            300.f
         );
 
-        auto object = editor->createObject(
-            693,
-            position,
-            false
+        addActionButton("SAVE SET", 70.f, [this]() {
+            promptSaveSet();
+        });
+
+        addActionButton("SAVED SETS", 270.f, [this]() {
+            showSets();
+        });
+
+        addActionButton("SETTINGS", 170.f, []() {
+            auto popup = ArtStudioSettingsPopup::create();
+            if (popup) popup->show();
+        });
+
+        auto setTitle = CCLabelBMFont::create("BRUSH SET", "bigFont.fnt");
+        setTitle->setScale(0.27f);
+        setTitle->setPosition({170.f, 145.f});
+        m_mainLayer->addChild(setTitle);
+
+        m_setLabel = CCLabelBMFont::create("", "bigFont.fnt");
+        m_setLabel->setScale(0.34f);
+        m_setLabel->setPosition({170.f, 119.f});
+        m_mainLayer->addChild(m_setLabel);
+        updateSetLabel(m_setLabel);
+
+        auto makeSmallButton = [this](
+            const char* text,
+            float x,
+            float y,
+            std::function<void()> callback
+        ) {
+            auto menu = CCMenu::create();
+            menu->setPosition({x, y});
+
+            auto sprite = ButtonSprite::create(
+                text, 48, 0, 0.30f, false,
+                "bigFont.fnt", "GJ_button_01.png", 0.f
+            );
+
+            auto item = CCMenuItemExt::createSpriteExtra(
+                sprite,
+                [callback](CCMenuItemSpriteExtra*) {
+                    callback();
+                }
+            );
+
+            menu->addChild(item);
+            m_mainLayer->addChild(menu);
+        };
+
+        // BRUSH SOURCE: BLOCK SET OR GEOMETRY
+
+        auto brushSourceLabel = CCLabelBMFont::create(
+            g_brushSource == BrushSource::Geometry
+                ? "GEOMETRY"
+                : "BLOCK SET",
+            "bigFont.fnt"
         );
 
-        if (!object) {
-            continue;
+        brushSourceLabel->setScale(0.30f);
+        brushSourceLabel->setPosition({170.f, 175.f});
+        m_mainLayer->addChild(brushSourceLabel);
+
+        auto updateBrushSource = [brushSourceLabel]() {
+            brushSourceLabel->setString(
+                g_brushSource == BrushSource::Geometry
+                    ? "GEOMETRY"
+                    : "BLOCK SET"
+            );
+
+            Mod::get()->setSavedValue<int>(
+                "brush-source",
+                static_cast<int>(g_brushSource)
+            );
+        };
+
+        makeSmallButton("PREV", 75.f, 175.f, [updateBrushSource]() {
+            g_brushSource = g_brushSource == BrushSource::BlockSet
+                ? BrushSource::Geometry
+                : BrushSource::BlockSet;
+
+            updateBrushSource();
+        });
+
+        makeSmallButton("NEXT", 265.f, 175.f, [updateBrushSource]() {
+            g_brushSource = g_brushSource == BrushSource::BlockSet
+                ? BrushSource::Geometry
+                : BrushSource::BlockSet;
+
+            updateBrushSource();
+        });
+
+        // BRUSH SET SELECTION
+
+        makeSmallButton("PREV", 75.f, 85.f, [this]() {
+            m_deleteArmed = false;
+            loadBrushSetNames();
+
+            if (g_brushSetNames.empty()) return;
+
+            g_brushSelectedSet =
+                (g_brushSelectedSet - 1 +
+                 static_cast<int>(g_brushSetNames.size())) %
+                static_cast<int>(g_brushSetNames.size());
+
+            loadSelectedBrushSet();
+            updateSetLabel(m_setLabel);
+        });
+
+        makeSmallButton("NEXT", 265.f, 85.f, [this]() {
+            m_deleteArmed = false;
+            loadBrushSetNames();
+
+            if (g_brushSetNames.empty()) return;
+
+            g_brushSelectedSet =
+                (g_brushSelectedSet + 1) %
+                static_cast<int>(g_brushSetNames.size());
+
+            loadSelectedBrushSet();
+            updateSetLabel(m_setLabel);
+        });
+
+        // RANDOM / SEQUENTIAL
+
+        auto distributionLabel = CCLabelBMFont::create(
+            g_brushRandomMode ? "RANDOM" : "SEQUENTIAL",
+            "bigFont.fnt"
+        );
+
+        distributionLabel->setScale(0.30f);
+        distributionLabel->setPosition({170.f, 85.f});
+        m_mainLayer->addChild(distributionLabel);
+
+        makeSmallButton(
+            "RND/SEQ",
+            170.f,
+            28.f,
+            [this, distributionLabel]() {
+                m_deleteArmed = false;
+
+                g_brushRandomMode = !g_brushRandomMode;
+
+                distributionLabel->setString(
+                    g_brushRandomMode
+                        ? "RANDOM"
+                        : "SEQUENTIAL"
+                );
+            }
+        );
+
+        // BRUSH MODE SELECTION
+
+        auto brushModeLabel = CCLabelBMFont::create(
+            getBrushModeName(),
+            "bigFont.fnt"
+        );
+
+        brushModeLabel->setScale(0.30f);
+        brushModeLabel->setPosition({170.f, 55.f});
+        m_mainLayer->addChild(brushModeLabel);
+
+        auto updateMode = [this, brushModeLabel]() {
+            brushModeLabel->setString(getBrushModeName());
+
+            Mod::get()->setSavedValue<int>(
+                "brush-mode",
+                static_cast<int>(g_brushMode)
+            );
+        };
+
+        makeSmallButton("PREV", 75.f, 55.f, [this, updateMode]() {
+            m_deleteArmed = false;
+
+            int mode = static_cast<int>(g_brushMode);
+            mode = (mode - 1 + 4) % 4;
+
+            g_brushMode = static_cast<BrushMode>(mode);
+
+            updateMode();
+        });
+
+        makeSmallButton("NEXT", 265.f, 55.f, [this, updateMode]() {
+            m_deleteArmed = false;
+
+            int mode = static_cast<int>(g_brushMode);
+            mode = (mode + 1) % 4;
+
+            g_brushMode = static_cast<BrushMode>(mode);
+
+            updateMode();
+        });
+
+        // DELETE SET
+
+        makeSmallButton("DELETE", 250.f, 28.f, [this]() {
+            if (!m_deleteArmed) {
+                m_deleteArmed = true;
+                m_status->setString("TAP DELETE AGAIN");
+                return;
+            }
+
+            m_deleteArmed = false;
+            deleteSelectedSet();
+        });
+
+        // STATUS
+
+        m_status = CCLabelBMFont::create(
+            g_brushActive ? "BRUSH ACTIVE" : "READY",
+            "bigFont.fnt"
+        );
+
+        m_status->setScale(0.25f);
+        m_status->setPosition({95.f, 28.f});
+        m_mainLayer->addChild(m_status);
+
+        m_status->setString(
+            g_brushActive
+                ? "BRUSH ACTIVE"
+                : "TAP BRUSH BUTTON TO PAINT"
+        );
+
+        return true;
+    }
+
+public:
+    static ObjectBrushPopup* create() {
+        auto ret = new ObjectBrushPopup();
+
+        if (ret->init()) {
+            ret->autorelease();
+            return ret;
         }
 
-        object->setRotationX(
-            static_cast<float>(
-                rotationX * 180.0 / PI
-            )
-        );
-
-        object->setRotationY(
-            static_cast<float>(
-                rotationY * 180.0 / PI
-            )
-        );
-
-        object->updateCustomScaleX(
-            static_cast<float>(scaleX)
-        );
-
-        object->updateCustomScaleY(
-            static_cast<float>(scaleY)
-        );
-
-        if (object->m_baseColor) {
-            object->m_baseColor->m_colorID = colorID;
-            object->m_updateParents = true;
-        }
-
-        if (object->m_detailColor) {
-            object->m_detailColor->m_colorID = colorID;
-            object->m_updateParents = true;
-        }
-
-        objects->addObject(object);
-
-        if (editor->m_undoObjects) {
-            editor->m_undoObjects->removeLastObject();
-        }
+        delete ret;
+        return nullptr;
     }
-
-    if (objects->count() == 0) {
-        return false;
-    }
-
-    // ========================================================
-    // ОБЩЕЕ ВЫДЕЛЕНИЕ И UNDO ДЛЯ ВСЕХ ЧЕРТЕЖЕЙ
-    // ========================================================
-
-    if (ui) {
-        ui->deselectAll();
-        ui->selectObjects(objects, false);
-        ui->onGroupSticky(nullptr);
-        ui->deselectAll();
-    }
-
-    if (editor->m_undoObjects) {
-        editor->m_undoObjects->addObject(
-            UndoObject::createWithArray(
-                objects,
-                UndoCommand::Paste
-            )
-        );
-    }
-
-    // Обводка тоже строится сразу по объединённому набору
-    // треугольников, то есть учитывает все залитые области.
-    if (!shapeOutlineGenerateConfiguredFromTriangles(allTriangles)) {
-        log::warn(
-            "Polygons were generated, but their outline could not be created"
-        );
-    }
-
-    log::info(
-        "Allium Plus: generated {} triangles from all fill drawings",
-        allTriangles.size()
-    );
-
-    return true;
-}
+};
